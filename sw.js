@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION on each release.
-const VERSION = 'hellhang-v0.7.0';
+const VERSION = 'hellhang-v0.8.0';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'seed.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {

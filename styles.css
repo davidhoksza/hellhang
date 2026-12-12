@@ -126,3 +126,10 @@ label.field input, label.field select, label.field textarea {
 .modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; max-width: 360px; width: 100%; }
 .modal-box p { margin: 0 0 14px; }
 .modal-box .row { justify-content: flex-end; }
+.board.photo .hold { fill: rgba(255,255,255,.06); stroke: rgba(255,255,255,.85); stroke-width: 3; }
+.board.photo .hold.sel-l { fill: rgba(74,144,217,.55); stroke: #4a90d9; stroke-width: 6; }
+.board.photo .hold.sel-r { fill: rgba(228,87,46,.55); stroke: #e4572e; stroke-width: 6; }
+.board.photo .hold.sel-b { fill: rgba(242,165,65,.55); stroke: #f2a541; stroke-width: 6; }
+.board.photo text { fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.75); stroke-width: 5px; }
+.btn.small { padding: 6px 10px; font-size: .85rem; }
+input[type=range] { width: 100%; margin-top: 6px; accent-color: var(--accent); }

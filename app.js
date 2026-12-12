@@ -13,7 +13,7 @@ try { state = { ...defaults(), ...JSON.parse(localStorage.getItem(KEY) || '{}') 
 state.settings = { ...defaults().settings, ...state.settings };
 // v0.4: voice is off by default; turn it off once for existing installs.
 if (!state.settings.voiceDefaultV4) { state.settings.voice = false; state.settings.voiceDefaultV4 = true; }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { return false; } };
 
 /* ---------- HangTime import ----------
    Export format (inferred from David's file, GUESSES marked):
@@ -116,14 +116,18 @@ function buildPhases(w, prep) {
 function boardSVG(board, { left = null, right = null, onPick = false, cls = 'board', nums = false } = {}) {
   const maxY = Math.max(...board.holds.map((h) => h.y + h.h)) + 30;
   const holds = board.holds.map((h) => {
+    if (h.hidden) return '';
     let sel = '';
     if (h.id === left && h.id === right) sel = 'sel-b'; else if (h.id === left) sel = 'sel-l'; else if (h.id === right) sel = 'sel-r';
     const rx = h.type === 'jug' ? 18 : h.type === 'sloper' ? 30 : h.type === 'pocket' ? 16 : 6;
     return `<g data-hold="${esc(h.id)}"><rect class="hold ${sel}" x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}" rx="${rx}"/>
       <text x="${h.x + h.w / 2}" y="${h.y + h.h / 2}">${nums && h.n != null ? h.n : esc(h.w < 70 && h.depth ? h.depth : h.label)}</text></g>`;
   }).join('');
-  return `<svg class="${cls}" viewBox="0 0 1000 ${maxY}" ${onPick ? 'data-pick="1"' : ''}>
-    <rect class="wood" x="10" y="10" width="980" height="${maxY - 20}" rx="22"/>${holds}</svg>`;
+  const ph = state.photos?.[board.id];
+  const bg = ph
+    ? `<image href="${ph.data}" x="${ph.x}" y="${ph.y}" width="${ph.w}" height="${ph.h}" preserveAspectRatio="none"/>`
+    : `<rect class="wood" x="10" y="10" width="980" height="${maxY - 20}" rx="22"/>`;
+  return `<svg class="${cls}${ph ? ' photo' : ''}" viewBox="0 0 1000 ${maxY}" ${onPick ? 'data-pick="1"' : ''}>${bg}${holds}</svg>`;
 }
 
 /* ---------- views ---------- */
@@ -359,7 +363,7 @@ route(/^\/run\/(.+)$/, (id) => {
     el('#tm').className = 'timer ' + (p.type === 'pull' ? 'hang' : p.type);
     el('#tmPhase').textContent = PHASE_LABEL[p.type];
     el('#tmEx').textContent = e.name;
-    el('#tmGrip').textContent = e.kind === 'pullups' ? '' : `${e.grip} · ${fingersText(e.fingers)}${e.fingersR ? ` / R: ${fingersText(e.fingersR)}` : ''}${e.weight ? ` · ${e.weight > 0 ? '+' : ''}${e.weight} ${state.settings.units}` : ''}`;
+    el('#tmGrip').textContent = e.kind === 'pullups' ? '' : `${e.grip} · ${fingersText(e.fingers)}${e.fingersR && fingersText(e.fingersR) !== fingersText(e.fingers) ? ` / R: ${fingersText(e.fingersR)}` : ''}${e.weight ? ` · ${e.weight > 0 ? '+' : ''}${e.weight} ${state.settings.units}` : ''}`;
     el('#tmTop').textContent = `Exercise ${p.ex + 1}/${w.exercises.length} · Set ${p.set}/${e.sets} · Rep ${p.rep}/${e.reps}`;
     el('#tmBoard').innerHTML = boardSVG(getBoard(e.board), { left: e.left, right: e.right });
     const nx = phases[i + 1];
@@ -425,14 +429,63 @@ route(/^\/boards$/, () => {
       <div class="row between"><h3>${esc(b.name)}</h3>${b.id === state.settings.activeBoard ? '<span class="chip accent">Main board</span>' : `<button class="small" data-main="${b.id}">Set as main</button>`}</div>
       <p>${b.holds.length} holds${b.builtin ? '' : ' · custom'}</p>
       ${boardSVG(b)}
+      <div class="row wrap" style="margin-top:8px">
+        <label class="btn small">${state.photos?.[b.id] ? 'Replace photo' : 'Use a photo of your board'}<input type="file" accept="image/*" data-photo="${b.id}" hidden></label>
+        ${state.photos?.[b.id] ? `<button class="small" data-go="/photo/${b.id}">Line up photo</button><button class="small danger" data-rmphoto="${b.id}">Remove photo</button>` : ''}
+      </div>
       ${b.holds.some((h) => h.n != null) ? `<p class="guess">Hold numbers used by HangTime exports (my guess, please check):</p>${boardSVG(b, { nums: true })}` : ''}
       ${b.builtin ? '' : `<div class="row" style="margin-top:8px"><button class="small" data-go="/board/${b.id}">Edit</button><button class="small danger" data-delb="${b.id}">Delete</button></div>`}
     </div>`).join('')}
     <button class="primary block" data-go="/board/new">+ Add your own board</button>`;
   $view.querySelectorAll('[data-main]').forEach((b) => { b.onclick = () => { state.settings.activeBoard = b.dataset.main; save(); render(); }; });
+  $view.querySelectorAll('[data-photo]').forEach((inp) => {
+    inp.onchange = async () => {
+      const f = inp.files[0]; if (!f) return;
+      try {
+        const data = await shrinkImage(f, 1400);
+        const b = getBoard(inp.dataset.photo); const maxY = Math.max(...b.holds.map((h) => h.y + h.h)) + 30;
+        state.photos = state.photos || {};
+        state.photos[b.id] = { data, x: 0, y: 0, w: 1000, h: maxY };
+        if (!save()) { delete state.photos[b.id]; await alert('The photo is too large to store. Try a smaller one.'); return render(); }
+        go('/photo/' + b.id);
+      } catch { alert('Could not read that image.'); }
+    };
+  });
+  $view.querySelectorAll('[data-rmphoto]').forEach((b) => { b.onclick = async () => { if (await confirm('Remove the photo from this board?')) { delete state.photos[b.dataset.rmphoto]; save(); render(); } }; });
   $view.querySelectorAll('[data-delb]').forEach((b) => {
     b.onclick = async () => { if (!(await confirm('Delete this board?'))) return; state.boards = state.boards.filter((x) => x.id !== b.dataset.delb); if (state.settings.activeBoard === b.dataset.delb) state.settings.activeBoard = 'onsight'; save(); render(); };
   });
+});
+
+async function shrinkImage(file, maxW) {
+  const url = URL.createObjectURL(file);
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+  const k = Math.min(1, maxW / img.naturalWidth);
+  const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+
+// Line up a board photo under the hold outlines.
+route(/^\/photo\/(.+)$/, (id) => {
+  const b = getBoard(id); const ph = state.photos?.[b.id]; if (!ph) return go('/boards');
+  setChrome('Line up photo', { back: true, tab: 'boards' });
+  const maxY = Math.max(...b.holds.map((h) => h.y + h.h)) + 30;
+  const sl = (k, label, min, max) => `<label class="field">${label} <span id="v-${k}">${Math.round(ph[k])}</span><input type="range" min="${min}" max="${max}" value="${ph[k]}" data-k="${k}"></label>`;
+  $view.innerHTML = `
+    <p class="guess">Tip: take the photo straight on and crop it to the edges of the board. Then move and stretch it until the outlines sit on the holds.</p>
+    <div id="pv" style="position:sticky;top:60px;z-index:2;background:var(--bg);padding-bottom:8px">${boardSVG(b)}</div>
+    <div class="card">
+      <div class="grid2">${sl('x', 'Move left / right', -500, 500)}${sl('y', 'Move up / down', -300, 300)}</div>
+      <div class="grid2">${sl('w', 'Width', 300, 2000)}${sl('h', 'Height', 100, 1200)}</div>
+      <div class="row wrap"><button class="small" id="fit">Reset</button><button class="small" data-nudge="x:-2">◀</button><button class="small" data-nudge="x:2">▶</button><button class="small" data-nudge="y:-2">▲</button><button class="small" data-nudge="y:2">▼</button></div>
+    </div>
+    <button class="primary block" id="donePh">Done</button>`;
+  const redraw = () => { $view.querySelector('#pv').innerHTML = boardSVG(b); ['x', 'y', 'w', 'h'].forEach((k) => { $view.querySelector('#v-' + k).textContent = Math.round(ph[k]); $view.querySelector(`[data-k="${k}"]`).value = ph[k]; }); };
+  $view.querySelectorAll('input[type=range]').forEach((r) => { r.oninput = () => { ph[r.dataset.k] = +r.value; redraw(); }; r.onchange = save; });
+  $view.querySelectorAll('[data-nudge]').forEach((btn) => { btn.onclick = () => { const [k, d] = btn.dataset.nudge.split(':'); ph[k] += +d; redraw(); save(); }; });
+  $view.querySelector('#fit').onclick = () => { Object.assign(ph, { x: 0, y: 0, w: 1000, h: maxY }); redraw(); save(); };
+  $view.querySelector('#donePh').onclick = () => { save(); history.back(); };
 });
 
 // Custom board editor: holds are laid out automatically in rows.
@@ -585,7 +638,7 @@ route(/^\/settings$/, () => {
       <label class="btn" style="display:inline-block;margin-top:8px">Import HangTime export<input id="impHT" type="file" accept="application/json,.json" hidden></label></div>
     <div class="section-title">Install</div>
     <div class="card"><p>On iPhone: tap Share, then “Add to Home Screen”. On Android: open the browser menu and choose “Install app”.</p></div>
-    <p class="guess" style="text-align:center">HellHang v0.7</p>`;
+    <p class="guess" style="text-align:center">HellHang v0.8</p>`;
   $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
   $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
   $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
