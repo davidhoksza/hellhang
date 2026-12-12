@@ -6,7 +6,7 @@ const H = (id, label, type, x, y, w, h, depth) => ({ id, label, type, x, y, w, h
 
 // David's board: 2Climb Onsight 2.0 (565 x 160 x 48 mm). Layout from the maker's drawing on
 // 2climb.cz/hangboardy/onsight. Hold list from the same page: 4F 20/30/40, 3F 25/40, 2F 25/45, 1F 30,
-// slopers 20° and 30°. GUESS: which depth sits where is inferred from hold sizes and the older board.
+// slopers 20° and 30°. Depth per hold confirmed by David (2026-12-12).
 // `n` = hold number used in HangTime exports; a mirrored pair shares one number.
 // GUESS: the HangTime numbering is not known; chosen so David's imported workouts land on sensible holds.
 const O = (id, label, type, x, y, w, h, n, depth) => ({ id, label, type, x, y, w, h, n, depth });
@@ -16,14 +16,14 @@ const ONSIGHT = {
   holds: [
     O('s30L', 'Sloper 30°', 'sloper', 160, 10, 159, 52, 0), O('s20', 'Sloper 20°', 'sloper', 319, 10, 362, 34, 1),
     O('s30R', 'Sloper 30°', 'sloper', 681, 10, 159, 52, 0),
-    O('pkL', '3F 25', 'pocket', 371, 74, 116, 40, 3, 25), O('pkR', '3F 25', 'pocket', 511, 74, 116, 40, 3, 25),
+    O('pkL', '3F 40', 'pocket', 371, 74, 116, 40, 3, 40), O('pkR', '3F 40', 'pocket', 511, 74, 116, 40, 3, 40),
     O('e20L', '4F 20', 'edge', 27, 90, 191, 88, 4, 20), O('e20R', '4F 20', 'edge', 783, 90, 191, 88, 4, 20),
-    O('w30L', '4F 30', 'pocket', 222, 138, 133, 40, 5, 30), O('d25L', '2F 25', 'pocket', 383, 138, 80, 40, 6, 25),
-    O('d25R', '2F 25', 'pocket', 537, 138, 80, 40, 6, 25), O('w30R', '4F 30', 'pocket', 643, 138, 133, 40, 5, 30),
-    O('e40L', '4F 40', 'pocket', 27, 222, 144, 40, 7, 40), O('d45L', '2F 45', 'pocket', 196, 222, 82, 40, 8, 45),
-    O('m30L', '1F 30', 'pocket', 305, 222, 40, 40, 2, 30), O('t40L', '3F 40', 'pocket', 371, 222, 116, 40, 9, 40),
-    O('t40R', '3F 40', 'pocket', 511, 222, 116, 40, 9, 40), O('m30R', '1F 30', 'pocket', 658, 222, 40, 40, 2, 30),
-    O('d45R', '2F 45', 'pocket', 722, 222, 82, 40, 8, 45), O('e40R', '4F 40', 'pocket', 830, 222, 144, 40, 7, 40),
+    O('w30L', '4F 40', 'pocket', 222, 138, 133, 40, 5, 40), O('d25L', '2F 45', 'pocket', 383, 138, 80, 40, 6, 45),
+    O('d25R', '2F 45', 'pocket', 537, 138, 80, 40, 6, 45), O('w30R', '4F 40', 'pocket', 643, 138, 133, 40, 5, 40),
+    O('e40L', '4F 30', 'pocket', 27, 222, 144, 40, 7, 30), O('d45L', '2F 25', 'pocket', 196, 222, 82, 40, 8, 25),
+    O('m30L', '1F 30', 'pocket', 305, 222, 40, 40, 2, 30), O('t40L', '3F 25', 'pocket', 371, 222, 116, 40, 9, 25),
+    O('t40R', '3F 25', 'pocket', 511, 222, 116, 40, 9, 25), O('m30R', '1F 30', 'pocket', 658, 222, 40, 40, 2, 30),
+    O('d45R', '2F 25', 'pocket', 722, 222, 82, 40, 8, 25), O('e40R', '4F 30', 'pocket', 830, 222, 144, 40, 7, 30),
   ],
 };
 

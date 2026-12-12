@@ -585,7 +585,7 @@ route(/^\/settings$/, () => {
       <label class="btn" style="display:inline-block;margin-top:8px">Import HangTime export<input id="impHT" type="file" accept="application/json,.json" hidden></label></div>
     <div class="section-title">Install</div>
     <div class="card"><p>On iPhone: tap Share, then “Add to Home Screen”. On Android: open the browser menu and choose “Install app”.</p></div>
-    <p class="guess" style="text-align:center">HellHang v0.6</p>`;
+    <p class="guess" style="text-align:center">HellHang v0.7</p>`;
   $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
   $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
   $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
