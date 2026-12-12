@@ -1,4 +1,4 @@
-import { BUILTIN_BOARDS, BUILTIN_WORKOUTS, GRIPS, FINGERS } from './data.js';
+import { BUILTIN_BOARDS, BUILTIN_WORKOUTS, GRIPS, FINGERS, HOLD_ALIASES } from './data.js';
 import { HANGTIME_SEED } from './seed.js';
 
 /* ---------- storage ---------- */
@@ -585,7 +585,7 @@ route(/^\/settings$/, () => {
       <label class="btn" style="display:inline-block;margin-top:8px">Import HangTime export<input id="impHT" type="file" accept="application/json,.json" hidden></label></div>
     <div class="section-title">Install</div>
     <div class="card"><p>On iPhone: tap Share, then “Add to Home Screen”. On Android: open the browser menu and choose “Install app”.</p></div>
-    <p class="guess" style="text-align:center">HellHang v0.5</p>`;
+    <p class="guess" style="text-align:center">HellHang v0.6</p>`;
   $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
   $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
   $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
@@ -624,8 +624,8 @@ if (!state.seeded) { try { state.workouts.push(...importHangTime(HANGTIME_SEED))
   let changed = false;
   state.workouts.forEach((w) => w.exercises.forEach((e) => {
     if (e.board !== 'onsight') return;
-    if (e.left && !ids.has(e.left)) { e.left = e.src ? byN(e.src.left, 'L') : null; changed = true; }
-    if (e.right && !ids.has(e.right)) { e.right = e.src ? byN(e.src.right, 'R') : null; changed = true; }
+    if (e.left && !ids.has(e.left)) { e.left = e.src ? byN(e.src.left, 'L') : ids.has(HOLD_ALIASES[e.left]) ? HOLD_ALIASES[e.left] : null; changed = true; }
+    if (e.right && !ids.has(e.right)) { e.right = e.src ? byN(e.src.right, 'R') : ids.has(HOLD_ALIASES[e.right]?.replace(/L$/, 'R')) ? HOLD_ALIASES[e.right].replace(/L$/, 'R') : null; changed = true; }
   }));
   if (changed) save();
 }
