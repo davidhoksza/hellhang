@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14171c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>HellHang</title>
+  <meta name="claude:search" content="A hangboard training app for climbers. Pick a workout, follow a full-screen hang and rest timer with beeps and voice cues, see which holds to use on a drawn board, and track past sessions and max hangs. Dark, phone-first interface similar to a fitness interval timer.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="backBtn" aria-label="Back" hidden>‹</button>
+    <h1 id="title">HellHang</h1>
+    <span class="spacer"></span>
+  </header>
+  <main id="view"></main>
+  <nav class="tabbar" id="tabbar">
+    <a href="#/" data-tab="workouts"><span>▤</span>Workouts</a>
+    <a href="#/boards" data-tab="boards"><span>▦</span>Boards</a>
+    <a href="#/progress" data-tab="progress"><span>↗</span>Progress</a>
+    <a href="#/settings" data-tab="settings"><span>⚙</span>Settings</a>
+  </nav>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

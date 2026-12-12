@@ -1,0 +1,24 @@
+# HellHang
+
+A small hangboard training app (installable PWA). No accounts, no server: everything is stored on the phone.
+
+- Full-screen hang / rest timer with beeps, voice cues and vibration; keeps the screen awake.
+- Workouts made of exercises (hangs or pull-ups) with holds picked on a drawing of the board, grip, fingers per hand, timings and added weight.
+- Boards: 2Climb Onsight (with hold depths) plus generic boards and a builder for your own.
+- History: streak, 4-week calendar, session list, optional max-hang and pull-up logs.
+- Import of HangTime profile exports (Settings → Import HangTime export).
+
+## Run locally
+
+Any static file server works, e.g. `python3 -m http.server` in this folder, then open http://localhost:8000.
+
+## Deploy
+
+Served by GitHub Pages from the `main` branch root. Bump `VERSION` in `sw.js` on each release so phones pick up the new files.
+
+## Files
+
+- `index.html`, `styles.css`, `app.js` – the app (vanilla JS modules, no build step)
+- `data.js` – boards and starter workouts
+- `seed.js` – workouts imported on first launch
+- `sw.js`, `manifest.webmanifest`, `icon*` – offline and install support

@@ -1,0 +1,630 @@
+import { BUILTIN_BOARDS, BUILTIN_WORKOUTS, GRIPS, FINGERS } from './data.js';
+import { HANGTIME_SEED } from './seed.js';
+
+/* ---------- storage ---------- */
+const KEY = 'hellhang.v1';
+try { if (!localStorage.getItem(KEY) && localStorage.getItem('edgewise.v1')) localStorage.setItem(KEY, localStorage.getItem('edgewise.v1')); } catch {}
+const defaults = () => ({
+  workouts: [], boards: [], history: [], logs: [],
+  settings: { bodyweight: 70, units: 'kg', prep: 10, voice: true, beeps: true, vibrate: true, activeBoard: 'onsight' },
+});
+let state;
+try { state = { ...defaults(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { state = defaults(); }
+state.settings = { ...defaults().settings, ...state.settings };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
+
+/* ---------- HangTime import ----------
+   Export format (inferred from David's file, GUESSES marked):
+   hold = hang seconds; repeat = extra hangs (hangs = repeat + 1); rest = rest between hangs;
+   pause = rest before the exercise; exercise 0 = hang, 1 = pull-ups (pullups = count);
+   left/right = hold number on the board (see `n` in data.js);
+   leftHand/rightHand = fingers NOT used, 1 = thumb ... 5 = pinky (GUESS); grip 1 = open hand (GUESS). */
+function importHangTime(arr) {
+  if (!Array.isArray(arr) || !arr.every((w) => Array.isArray(w.exercises))) throw new Error('not a HangTime export');
+  const board = getBoard('onsight');
+  const byN = (n, side) => board.holds.find((h) => h.n === n && (h.id.endsWith(side) || !/[LR]$/.test(h.id)))?.id || null;
+  const fingers = (off) => [2, 3, 4, 5].map((f) => !(off || []).includes(f));
+  const seen = {};
+  return arr.map((w) => {
+    let name = (w.name || 'Imported workout').trim();
+    seen[name] = (seen[name] || 0) + 1; if (seen[name] > 1) name += ` (${seen[name]})`;
+    const exs = w.exercises.map((e, i) => {
+      const note = (e.notes || '').trim();
+      const grip = /drag|drad/i.test(note) ? 'Three-finger drag' : /crimp/i.test(note) ? 'Half crimp' : e.grip === 1 ? 'Open hand' : 'Half crimp';
+      const pull = e.exercise === 1;
+      return {
+        name: note || (pull ? `${e.pullups} pull-ups` : `Hang ${i + 1}`), board: 'onsight',
+        left: byN(e.left, 'L'), right: byN(e.right, 'R'), grip,
+        fingers: fingers(e.leftHand), fingersR: fingers(e.rightHand),
+        kind: pull ? 'pullups' : 'hang', pullups: pull ? e.pullups || 5 : 0,
+        hang: e.hold, rest: e.rest, reps: pull ? 1 : (e.repeat || 0) + 1, sets: 1, setRest: 0,
+        restAfter: w.exercises[i + 1]?.pause ?? 0, weight: e.weight || 0, src: { left: e.left, right: e.right },
+      };
+    });
+    return { id: 'w-' + uid(), name, desc: (w.description || '').trim(), level: ['Easy', 'Easy', 'Normal', 'Hard'][w.level] || 'Normal', imported: 'HangTime', exercises: exs };
+  });
+}
+
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const allBoards = () => [...BUILTIN_BOARDS, ...state.boards];
+const allWorkouts = () => [...state.workouts, ...BUILTIN_WORKOUTS];
+const getBoard = (id) => allBoards().find((b) => b.id === id) || BUILTIN_BOARDS[0];
+const getWorkout = (id) => allWorkouts().find((w) => w.id === id);
+const holdLabel = (boardId, holdId) => getBoard(boardId).holds.find((h) => h.id === holdId)?.label;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (sec) => { sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec / 60), s = sec % 60; return m ? `${m}:${String(s).padStart(2, '0')}` : `${s}`; };
+const fmtLong = (sec) => { if (sec < 60) return `${Math.round(sec)} s`; const m = Math.round(sec / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
+
+/* ---------- dom helpers ---------- */
+const $view = document.getElementById('view');
+const $title = document.getElementById('title');
+const $back = document.getElementById('backBtn');
+$back.onclick = () => history.back();
+function setChrome(title, { back = false, tab = null } = {}) {
+  $title.textContent = title;
+  $back.hidden = !back;
+  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+}
+const go = (h) => { location.hash = h; };
+
+/* in-page dialogs (browser alert/confirm are blocked in some embeds) */
+function ask(msg, okLabel = 'OK', cancel = true) {
+  return new Promise((res) => {
+    const d = document.createElement('div'); d.className = 'modal';
+    d.innerHTML = `<div class="modal-box"><p></p><div class="row">${cancel ? '<button data-r="0">Cancel</button>' : ''}<button class="primary" data-r="1"></button></div></div>`;
+    d.querySelector('p').textContent = msg; d.querySelector('[data-r="1"]').textContent = okLabel;
+    d.onclick = (e) => { const b = e.target.closest('[data-r]'); if (b) { d.remove(); res(b.dataset.r === '1'); } };
+    document.body.appendChild(d);
+  });
+}
+const confirm = (m) => ask(m, 'Yes');
+const alert = (m) => ask(m, 'OK', false);
+
+
+/* ---------- workout math ---------- */
+function exerciseDuration(e) {
+  const set = e.reps * e.hang + Math.max(0, e.reps - 1) * e.rest;
+  return e.sets * set + Math.max(0, e.sets - 1) * e.setRest;
+}
+function workoutDuration(w) {
+  return w.exercises.reduce((t, e, i) => t + exerciseDuration(e) + (i < w.exercises.length - 1 ? e.restAfter : 0), 0);
+}
+function totalHangTime(w) { return w.exercises.reduce((t, e) => t + e.sets * e.reps * e.hang, 0); }
+
+function buildPhases(w, prep) {
+  const ph = [];
+  if (prep > 0) ph.push({ type: 'prep', dur: prep, ex: 0, set: 1, rep: 1 });
+  w.exercises.forEach((e, ei) => {
+    for (let s = 1; s <= e.sets; s++) {
+      for (let r = 1; r <= e.reps; r++) {
+        ph.push({ type: e.kind === 'pullups' ? 'pull' : 'hang', dur: e.hang, ex: ei, set: s, rep: r });
+        if (r < e.reps && e.rest > 0) ph.push({ type: 'rest', dur: e.rest, ex: ei, set: s, rep: r });
+      }
+      if (s < e.sets && e.setRest > 0) ph.push({ type: 'setrest', dur: e.setRest, ex: ei, set: s, rep: e.reps });
+    }
+    if (ei < w.exercises.length - 1 && e.restAfter > 0) ph.push({ type: 'exrest', dur: e.restAfter, ex: ei + 1, set: 1, rep: 1 });
+  });
+  return ph;
+}
+
+/* ---------- board svg ---------- */
+function boardSVG(board, { left = null, right = null, onPick = false, cls = 'board', nums = false } = {}) {
+  const maxY = Math.max(...board.holds.map((h) => h.y + h.h)) + 30;
+  const holds = board.holds.map((h) => {
+    let sel = '';
+    if (h.id === left && h.id === right) sel = 'sel-b'; else if (h.id === left) sel = 'sel-l'; else if (h.id === right) sel = 'sel-r';
+    const rx = h.type === 'jug' ? 18 : h.type === 'sloper' ? 30 : h.type === 'pocket' ? 16 : 6;
+    return `<g data-hold="${esc(h.id)}"><rect class="hold ${sel}" x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}" rx="${rx}"/>
+      <text x="${h.x + h.w / 2}" y="${h.y + h.h / 2}">${nums && h.n != null ? h.n : esc(h.w < 70 && h.depth ? h.depth : h.label)}</text></g>`;
+  }).join('');
+  return `<svg class="${cls}" viewBox="0 0 1000 ${maxY}" ${onPick ? 'data-pick="1"' : ''}>
+    <rect class="wood" x="10" y="10" width="980" height="${maxY - 20}" rx="22"/>${holds}</svg>`;
+}
+
+/* ---------- views ---------- */
+const routes = [];
+const route = (re, fn) => routes.push([re, fn]);
+
+function render() {
+  stopTimer();
+  document.body.classList.remove('running');
+  const h = location.hash.slice(1) || '/';
+  for (const [re, fn] of routes) { const m = h.match(re); if (m) { fn(...m.slice(1)); window.scrollTo(0, 0); return; } }
+  go('/');
+}
+window.addEventListener('hashchange', render);
+
+function streak() {
+  const days = new Set(state.history.map((s) => dayKey(s.date)));
+  let n = 0; const d = new Date();
+  if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  while (days.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function thisWeekCount() {
+  const now = new Date(); const start = new Date(now); start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  return state.history.filter((s) => new Date(s.date) >= start).length;
+}
+
+/* Workouts list */
+route(/^\/$/, () => {
+  setChrome('HellHang', { tab: 'workouts' });
+  const goal = state.settings.weeklyGoal || 3;
+  const card = (w) => `<div class="card link" data-go="/workout/${w.id}">
+      <div class="row between"><h3>${esc(w.name)}</h3><span class="chip ${w.builtin ? '' : 'accent'}">${w.builtin ? esc(w.level) : w.imported ? 'From HangTime' : 'Mine'}</span></div>
+      <p>${esc(w.desc || '')}</p>
+      <p><span class="chip">${fmtLong(workoutDuration(w))}</span><span class="chip">${w.exercises.length} exercise${w.exercises.length === 1 ? '' : 's'}</span><span class="chip">${fmtLong(totalHangTime(w))} hanging</span></p>
+    </div>`;
+  $view.innerHTML = `
+    <div class="stat-row">
+      <div class="stat"><b>${streak()}</b><small>day streak</small></div>
+      <div class="stat"><b>${thisWeekCount()}/${goal}</b><small>this week</small></div>
+      <div class="stat"><b>${state.history.length}</b><small>sessions</small></div>
+    </div>
+    <button class="primary block" data-go="/edit/new">+ New workout</button>
+    ${state.workouts.length ? `<div class="section-title">My workouts</div>${state.workouts.map(card).join('')}` : ''}
+    <div class="section-title">Starter workouts</div>
+    ${BUILTIN_WORKOUTS.map(card).join('')}`;
+});
+
+/* Workout detail */
+route(/^\/workout\/(.+)$/, (id) => {
+  draft = null;
+  const w = getWorkout(id); if (!w) return go('/');
+  setChrome(w.name, { back: true, tab: 'workouts' });
+  $view.innerHTML = `
+    <p class="card">${esc(w.desc || 'No description.')}<br><span class="chip">${fmtLong(workoutDuration(w))} total</span></p>
+    <button class="primary block" data-go="/run/${w.id}">▶ Start workout</button>
+    <div class="section-title">Exercises</div>
+    ${w.exercises.map((e, i) => `<div class="card">
+        <div class="row between"><h3>${i + 1}. ${esc(e.name)}</h3><span class="row"><span class="chip">${esc(e.kind === 'pullups' ? 'Pull-ups' : e.grip)}</span><button class="small" data-go="/edit/${w.id}/${i}">Edit</button></span></div>
+        <p>${e.kind === 'pullups' ? `${e.pullups} pull-ups in ${e.hang}s` : `${e.sets > 1 ? `${e.sets} sets × ` : ''}${e.reps} hang${e.reps > 1 ? 's' : ''} · ${e.hang}s on / ${e.rest}s off`}${e.sets > 1 ? ` · ${fmt(e.setRest)} between sets` : ''}${e.restAfter && i < w.exercises.length - 1 ? ` · then ${fmt(e.restAfter)}s rest` : ''}${e.weight ? ` · ${e.weight > 0 ? '+' : ''}${e.weight} ${state.settings.units}` : ''}</p>
+        <p>${esc(getBoard(e.board).name)}: L ${esc(holdLabel(e.board, e.left) || '–')} · R ${esc(holdLabel(e.board, e.right) || '–')} · ${fingersText(e.fingers)}${e.fingersR && fingersText(e.fingersR) !== fingersText(e.fingers) ? ` (right: ${fingersText(e.fingersR)})` : ''}</p>
+        ${boardSVG(getBoard(e.board), { left: e.left, right: e.right })}
+      </div>`).join('')}
+    <div class="row">
+      <button data-go="/edit/${w.id}" style="flex:1">${w.builtin ? 'Edit a copy' : 'Edit'}</button>
+      <button id="dup" style="flex:1">Duplicate</button>
+      ${w.builtin ? '' : '<button id="del" class="danger" style="flex:1">Delete</button>'}
+    </div>`;
+  $view.querySelector('#dup').onclick = () => {
+    const c = clone(w); c.id = 'w-' + uid(); c.builtin = false; c.name = w.name + ' (copy)';
+    state.workouts.unshift(c); save(); go('/edit/' + c.id);
+  };
+  const del = $view.querySelector('#del');
+  if (del) del.onclick = async () => { if (await confirm('Delete this workout?')) { state.workouts = state.workouts.filter((x) => x.id !== w.id); save(); go('/'); } };
+});
+
+function fingersText(f) {
+  if (!f || f.every(Boolean)) return 'all fingers';
+  return FINGERS.filter((_, i) => f[i]).join(' + ');
+}
+
+/* Workout editor */
+let draft = null;
+route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
+  if (!draft || draft._for !== id) {
+    const src = id === 'new' ? null : getWorkout(id);
+    if (id !== 'new' && !src) return go('/');
+    if (src?.builtin) { const c = clone(src); c.id = 'w-' + uid(); c.builtin = false; c.name = src.name + ' (my copy)'; state.workouts.unshift(c); save(); history.replaceState(null, '', '#/edit/' + c.id + (focus ? '/' + focus : '')); return render(); }
+    draft = src ? clone(src) : { id: 'w-' + uid(), name: '', desc: '', level: 'Custom', exercises: [] };
+    draft._for = id;
+  }
+  const keep = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
+  setChrome(id === 'new' ? 'New workout' : 'Edit workout', { back: true, tab: 'workouts' });
+  const n = (k, e, i, label, step = 1) => `<label class="field">${label}<input type="number" inputmode="numeric" min="0" step="${step}" data-ex="${i}" data-k="${k}" value="${e[k]}"></label>`;
+  $view.innerHTML = `
+    <label class="field">Name<input id="wname" value="${esc(draft.name)}" placeholder="e.g. Tuesday strength"></label>
+    <label class="field">Description<textarea id="wdesc" rows="2">${esc(draft.desc)}</textarea></label>
+    ${draft.exercises.map((e, i) => `<div class="card">
+      <div class="row between"><h3>Exercise ${i + 1}</h3>
+        <div class="row"><button class="small" data-mv="${i}:-1">↑</button><button class="small" data-mv="${i}:1">↓</button><button class="small" data-dupex="${i}">⧉</button><button class="small danger" data-rm="${i}">✕</button></div></div>
+      <div class="grid2">
+        <label class="field">Name<input data-ex="${i}" data-k="name" value="${esc(e.name)}"></label>
+        <label class="field">Type<select data-ex="${i}" data-k="kind"><option value="hang" ${e.kind !== 'pullups' ? 'selected' : ''}>Hang</option><option value="pullups" ${e.kind === 'pullups' ? 'selected' : ''}>Pull-ups</option></select></label>
+      </div>
+      <div class="grid2">
+        <label class="field">Board<select data-ex="${i}" data-k="board">${allBoards().map((b) => `<option value="${b.id}" ${b.id === e.board ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+        <label class="field">Grip<select data-ex="${i}" data-k="grip">${GRIPS.map((g) => `<option ${g === e.grip ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
+      </div>
+      <div class="legend"><span><i style="background:var(--prep)"></i>Left hand</span><span><i style="background:var(--hang)"></i>Right hand</span><span><i style="background:var(--accent)"></i>Both</span></div>
+      <div class="row" style="margin-bottom:6px"><button class="small hand-btn" data-hand="${i}:left">Pick left</button><button class="small hand-btn" data-hand="${i}:right">Pick right</button><span class="guess" id="pickhint${i}"></span></div>
+      <div data-boardfor="${i}">${boardSVG(getBoard(e.board), { left: e.left, right: e.right, onPick: true })}</div>
+      <div class="toggle"><span>Different fingers per hand</span><input type="checkbox" data-split="${i}" ${e.fingersR ? 'checked' : ''}></div>
+      ${e.fingersR ? '<div class="guess">Left hand</div>' : ''}
+      <div class="fingers">${FINGERS.map((f, fi) => `<button class="${e.fingers[fi] ? 'on' : ''}" data-finger="${i}:${fi}:fingers">${f}</button>`).join('')}</div>
+      ${e.fingersR ? `<div class="guess">Right hand</div><div class="fingers">${FINGERS.map((f, fi) => `<button class="${e.fingersR[fi] ? 'on' : ''}" data-finger="${i}:${fi}:fingersR">${f}</button>`).join('')}</div>` : ''}
+      ${e.kind === 'pullups' ? `<div class="grid2">${n('pullups', e, i, 'Pull-ups')}${n('hang', e, i, 'Time for them (s)')}</div>` : `<div class="grid3">${n('hang', e, i, 'Hang (s)')}${n('rest', e, i, 'Rest (s)')}${n('reps', e, i, 'Hangs per set')}</div>`}
+      <div class="grid3">${n('sets', e, i, 'Sets')}${n('setRest', e, i, 'Set rest (s)')}${n('restAfter', e, i, 'Rest after (s)')}</div>
+      <label class="field">Added weight (${state.settings.units}, negative = assisted)<input type="number" step="0.5" data-ex="${i}" data-k="weight" value="${e.weight}"></label>
+    </div>`).join('')}
+    <button class="block" id="addEx">+ Add exercise</button>
+    <div style="height:10px"></div>
+    <button class="primary block" id="saveW">Save workout</button>`;
+
+  const picking = {};
+  $view.querySelector('#wname').oninput = (ev) => { draft.name = ev.target.value; };
+  $view.querySelector('#wdesc').oninput = (ev) => { draft.desc = ev.target.value; };
+  $view.querySelectorAll('[data-ex]').forEach((el) => {
+    el.onchange = () => {
+      const e = draft.exercises[+el.dataset.ex]; const k = el.dataset.k;
+      e[k] = el.type === 'number' ? Math.max(k === 'weight' ? -999 : (k === 'reps' || k === 'sets') ? 1 : 0, +el.value || 0) : el.value;
+      if (k === 'board') { e.left = e.right = null; }
+      if (k === 'board' || k === 'kind') { if (e.kind === 'pullups' && !e.pullups) e.pullups = 5; keep(); }
+    };
+  });
+  $view.querySelectorAll('[data-hand]').forEach((b) => {
+    b.onclick = () => { const [i, hand] = b.dataset.hand.split(':'); picking[i] = hand; $view.querySelector('#pickhint' + i).textContent = `Tap a hold for the ${hand} hand`; };
+  });
+  $view.querySelectorAll('[data-boardfor]').forEach((wrap) => {
+    wrap.onclick = (ev) => {
+      const g = ev.target.closest('[data-hold]'); if (!g) return;
+      const i = wrap.dataset.boardfor; const e = draft.exercises[i]; const hold = g.dataset.hold;
+      const hand = picking[i] || (!e.left ? 'left' : !e.right ? 'right' : 'left');
+      e[hand] = e[hand] === hold ? null : hold;
+      // one-handed or two-handed: tapping same hold for both is allowed
+      delete picking[i]; keep();
+    };
+  });
+  $view.querySelectorAll('[data-finger]').forEach((b) => {
+    b.onclick = () => { const [i, fi, key] = b.dataset.finger.split(':'); const f = draft.exercises[+i][key]; f[+fi] = !f[+fi]; if (!f.some(Boolean)) f[+fi] = true; keep(); };
+  });
+  $view.querySelectorAll('[data-split]').forEach((c) => { c.onchange = () => { const e = draft.exercises[+c.dataset.split]; if (c.checked) e.fingersR = e.fingers.slice(); else delete e.fingersR; keep(); }; });
+  $view.querySelectorAll('[data-dupex]').forEach((b) => { b.onclick = () => { const i = +b.dataset.dupex; draft.exercises.splice(i + 1, 0, clone(draft.exercises[i])); keep(); }; });
+  if (focus) setTimeout(() => $view.querySelectorAll('.card')[+focus]?.scrollIntoView({ block: 'start' }), 0);
+  $view.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { draft.exercises.splice(+b.dataset.rm, 1); keep(); }; });
+  $view.querySelectorAll('[data-mv]').forEach((b) => {
+    b.onclick = () => { const [i, d] = b.dataset.mv.split(':').map(Number); const j = i + d; if (j < 0 || j >= draft.exercises.length) return; const a = draft.exercises; [a[i], a[j]] = [a[j], a[i]]; keep(); };
+  });
+  $view.querySelector('#addEx').onclick = () => {
+    const prev = draft.exercises.at(-1);
+    draft.exercises.push(prev ? { ...clone(prev), name: 'Hang ' + (draft.exercises.length + 1) } : {
+      name: 'Hang 1', board: state.settings.activeBoard, left: null, right: null, grip: 'Half crimp', fingers: [true, true, true, true],
+      hang: 10, rest: 5, reps: 1, sets: 3, setRest: 120, restAfter: 180, weight: 0,
+    });
+    keep();
+  };
+  $view.querySelector('#saveW').onclick = () => {
+    if (!draft.exercises.length) return alert('Add at least one exercise.');
+    const w = clone(draft); delete w._for; w.name = w.name.trim() || 'My workout';
+    const idx = state.workouts.findIndex((x) => x.id === w.id);
+    if (idx >= 0) state.workouts[idx] = w; else state.workouts.unshift(w);
+    save(); draft = null; history.replaceState(null, '', '#/'); go('/workout/' + w.id);
+  };
+});
+
+/* ---------- timer ---------- */
+let T = null;
+let audio = null;
+let wakeLock = null;
+function beep(freq = 880, ms = 120, vol = 0.25) {
+  if (!state.settings.beeps) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(); const g = audio.createGain();
+    o.frequency.value = freq; o.type = 'sine'; g.gain.value = vol;
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + ms / 1000);
+  } catch {}
+}
+function say(text) {
+  if (!state.settings.voice || !('speechSynthesis' in window)) return;
+  speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; speechSynthesis.speak(u);
+}
+function buzz(p) { if (state.settings.vibrate && navigator.vibrate) navigator.vibrate(p); }
+async function lockScreen() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+function stopTimer() {
+  if (!T) return;
+  clearInterval(T.iv); T = null;
+  try { wakeLock?.release(); } catch {} wakeLock = null;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+document.addEventListener('visibilitychange', () => { if (T && !document.hidden) lockScreen(); });
+
+const PHASE_LABEL = { prep: 'Get ready', hang: 'Hang', pull: 'Pull-ups', rest: 'Rest', setrest: 'Set rest', exrest: 'Next exercise', done: 'Done' };
+
+route(/^\/run\/(.+)$/, (id) => {
+  const w = getWorkout(id); if (!w) return go('/');
+  document.body.classList.add('running');
+  const phases = buildPhases(w, state.settings.prep);
+  T = { w, phases, i: 0, left: phases[0].dur, paused: false, last: performance.now(), started: Date.now(), hangDone: 0, lastSec: null };
+  // unlock audio on iOS: this route is entered from a tap
+  beep(1, 1, 0.001);
+  lockScreen();
+  $view.innerHTML = `<div class="timer" id="tm">
+      <div style="width:100%">
+        <div class="meta" id="tmTop"></div>
+        <div class="ex-name" id="tmEx"></div><div class="meta" id="tmGrip"></div>
+      </div>
+      <div><div class="phase" id="tmPhase"></div><div class="big" id="tmBig"></div><div class="meta" id="tmNext"></div></div>
+      <div class="mini-board" id="tmBoard"></div>
+      <div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:14px">
+        <div class="bar"><div id="tmBar"></div></div>
+        <div class="controls"><button id="tmPrev">⏮</button><button id="tmPause">Pause</button><button id="tmSkip">⏭</button></div>
+        <div class="controls"><button id="tmQuit">End workout</button></div>
+      </div></div>`;
+  const total = phases.reduce((t, p) => t + p.dur, 0);
+  const el = (x) => $view.querySelector(x);
+
+  function enter(i) {
+    T.i = i; T.lastSec = null;
+    if (i >= phases.length) return finish(true);
+    const p = phases[i]; T.left = p.dur;
+    const e = w.exercises[p.ex];
+    el('#tm').className = 'timer ' + (p.type === 'pull' ? 'hang' : p.type);
+    el('#tmPhase').textContent = PHASE_LABEL[p.type];
+    el('#tmEx').textContent = e.name;
+    el('#tmGrip').textContent = e.kind === 'pullups' ? '' : `${e.grip} · ${fingersText(e.fingers)}${e.fingersR ? ` / R: ${fingersText(e.fingersR)}` : ''}${e.weight ? ` · ${e.weight > 0 ? '+' : ''}${e.weight} ${state.settings.units}` : ''}`;
+    el('#tmTop').textContent = `Exercise ${p.ex + 1}/${w.exercises.length} · Set ${p.set}/${e.sets} · Rep ${p.rep}/${e.reps}`;
+    el('#tmBoard').innerHTML = boardSVG(getBoard(e.board), { left: e.left, right: e.right });
+    const nx = phases[i + 1];
+    el('#tmNext').textContent = nx ? `Next: ${PHASE_LABEL[nx.type]} ${fmt(nx.dur)}s` : 'Last one!';
+    if (p.type === 'hang') { beep(1320, 350, 0.35); buzz([300]); say(p.rep === 1 ? `${e.grip}. Hang` : 'Hang'); }
+    else if (p.type === 'pull') { beep(1320, 350, 0.35); buzz([300]); say(`${e.pullups} pull-ups`); el('#tmPhase').textContent = `${e.pullups} pull-ups`; }
+    else if (p.type === 'prep') { say(`Get ready. ${e.name}`); }
+    else if (p.type === 'exrest') { beep(660, 300); buzz([150, 80, 150]); say(`Rest. Next: ${e.name}`); }
+    else { beep(660, 300); buzz([150, 80, 150]); say(p.type === 'setrest' ? `Set done. Rest ${fmt(p.dur)} seconds` : 'Rest'); }
+    draw();
+  }
+  function draw() {
+    const p = phases[T.i]; if (!p) return;
+    el('#tmBig').textContent = fmt(Math.ceil(T.left));
+    const elapsed = phases.slice(0, T.i).reduce((t, x) => t + x.dur, 0) + (p.dur - T.left);
+    el('#tmBar').style.width = (100 * elapsed / total).toFixed(1) + '%';
+  }
+  function tick() {
+    const now = performance.now(); const dt = (now - T.last) / 1000; T.last = now;
+    if (T.paused) return;
+    const p = phases[T.i];
+    T.left -= dt;
+    if (p.type === 'hang' || p.type === 'pull') T.hangDone += dt;
+    const sec = Math.ceil(T.left);
+    if (sec !== T.lastSec && sec <= 3 && sec > 0) { beep(880, 120); if (sec <= 3 && p.dur > 4 && p.type !== 'hang' && p.type !== 'pull') say(String(sec)); }
+    T.lastSec = sec;
+    if (T.left <= 0) enter(T.i + 1); else draw();
+  }
+  function finish(completed) {
+    const dur = (Date.now() - T.started) / 1000; const hd = T.hangDone;
+    if (hd > 3) {
+      state.history.push({ id: uid(), date: new Date().toISOString(), workoutId: w.id, name: w.name, duration: Math.round(dur), hangTime: Math.round(hd), completed });
+      save();
+    }
+    stopTimer();
+    el('#tm').className = 'timer done';
+    el('#tmPhase').textContent = completed ? 'Workout complete' : 'Workout ended';
+    el('#tmBig').textContent = '✓';
+    el('#tmEx').textContent = w.name; el('#tmTop').textContent = ''; el('#tmGrip').textContent = '';
+    el('#tmNext').textContent = `${fmtLong(dur)} · ${Math.round(hd)}s hanging`;
+    el('#tmBoard').innerHTML = '';
+    el('.controls').innerHTML = `<button id="tmLog">Log a max hang</button>`;
+    el('#tmQuit').textContent = 'Close';
+    el('#tmQuit').onclick = () => go('/progress');
+    el('#tmLog').onclick = () => go('/log/maxhang');
+    if (completed) { beep(1320, 200); setTimeout(() => beep(1760, 400), 220); say('Workout complete. Nice work.'); }
+  }
+  el('#tmPause').onclick = () => { T.paused = !T.paused; el('#tmPause').textContent = T.paused ? 'Resume' : 'Pause'; if (T.paused) speechSynthesis?.cancel(); };
+  el('#tmSkip').onclick = () => enter(T.i + 1);
+  el('#tmPrev').onclick = () => enter(T.left < phases[T.i].dur - 1.5 ? T.i : Math.max(0, T.i - 1));
+  el('#tmQuit').onclick = async () => { if (await confirm('End this workout now?')) finish(false); };
+  T.iv = setInterval(tick, 100);
+  enter(0);
+});
+
+/* ---------- boards ---------- */
+route(/^\/boards$/, () => {
+  bdraft = null;
+  setChrome('Boards', { tab: 'boards' });
+  $view.innerHTML = `
+    <p class="guess">Your main board is used as the default for new exercises.</p>
+    ${allBoards().map((b) => `<div class="card">
+      <div class="row between"><h3>${esc(b.name)}</h3>${b.id === state.settings.activeBoard ? '<span class="chip accent">Main board</span>' : `<button class="small" data-main="${b.id}">Set as main</button>`}</div>
+      <p>${b.holds.length} holds${b.builtin ? '' : ' · custom'}</p>
+      ${boardSVG(b)}
+      ${b.holds.some((h) => h.n != null) ? `<p class="guess">Hold numbers used by HangTime exports (my guess, please check):</p>${boardSVG(b, { nums: true })}` : ''}
+      ${b.builtin ? '' : `<div class="row" style="margin-top:8px"><button class="small" data-go="/board/${b.id}">Edit</button><button class="small danger" data-delb="${b.id}">Delete</button></div>`}
+    </div>`).join('')}
+    <button class="primary block" data-go="/board/new">+ Add your own board</button>`;
+  $view.querySelectorAll('[data-main]').forEach((b) => { b.onclick = () => { state.settings.activeBoard = b.dataset.main; save(); render(); }; });
+  $view.querySelectorAll('[data-delb]').forEach((b) => {
+    b.onclick = async () => { if (!(await confirm('Delete this board?'))) return; state.boards = state.boards.filter((x) => x.id !== b.dataset.delb); if (state.settings.activeBoard === b.dataset.delb) state.settings.activeBoard = 'onsight'; save(); render(); };
+  });
+});
+
+// Custom board editor: holds are laid out automatically in rows.
+let bdraft = null;
+function layoutHolds(rows) {
+  const holds = []; let y = 30;
+  rows.forEach((row, ri) => {
+    const items = row.filter((h) => h.label.trim()); if (!items.length) return;
+    const gap = 20, usable = 940 - gap * (items.length - 1), w = usable / items.length;
+    items.forEach((h, i) => holds.push({ id: `r${ri}h${i}`, label: h.label.trim(), type: h.type, x: 30 + i * (w + gap), y, w, h: h.type === 'jug' || h.type === 'sloper' ? 60 : 44, depth: +h.depth || undefined }));
+    y += (items.some((h) => h.type === 'jug' || h.type === 'sloper') ? 60 : 44) + 24;
+  });
+  return holds;
+}
+route(/^\/board\/(.+)$/, (id) => {
+  if (!bdraft || bdraft._for !== id) {
+    const src = state.boards.find((b) => b.id === id);
+    if (id !== 'new' && !src) return go('/boards');
+    bdraft = src ? { ...clone(src), rows: src.rows } : { id: 'b-' + uid(), name: '', rows: [[{ label: 'Jug', type: 'jug' }, { label: 'Jug', type: 'jug' }], [{ label: '20mm', type: 'edge', depth: 20 }, { label: '20mm', type: 'edge', depth: 20 }]] };
+    bdraft._for = id;
+  }
+  setChrome(id === 'new' ? 'New board' : 'Edit board', { back: true, tab: 'boards' });
+  const types = ['edge', 'jug', 'sloper', 'pocket', 'pinch'];
+  $view.innerHTML = `
+    <label class="field">Board name<input id="bname" value="${esc(bdraft.name)}" placeholder="e.g. Home board, Gym board"></label>
+    <p class="guess">Describe the board row by row, left to right. The drawing updates as you go.</p>
+    <div id="bprev">${boardSVG({ holds: layoutHolds(bdraft.rows) })}</div>
+    ${bdraft.rows.map((row, ri) => `<div class="card"><div class="row between"><h3>Row ${ri + 1}</h3><button class="small danger" data-rmrow="${ri}">Remove row</button></div>
+      ${row.map((h, hi) => `<div class="grid3">
+        <label class="field">Label<input data-h="${ri}:${hi}:label" value="${esc(h.label)}"></label>
+        <label class="field">Type<select data-h="${ri}:${hi}:type">${types.map((t) => `<option ${t === h.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="field">Depth mm<input type="number" data-h="${ri}:${hi}:depth" value="${h.depth ?? ''}"></label></div>`).join('')}
+      <div class="row"><button class="small" data-addh="${ri}">+ Hold</button>${row.length > 1 ? `<button class="small" data-poph="${ri}">− Hold</button>` : ''}</div></div>`).join('')}
+    <button class="block" id="addRow">+ Add row</button><div style="height:10px"></div>
+    <button class="primary block" id="saveB">Save board</button>`;
+  $view.querySelector('#bname').oninput = (e) => { bdraft.name = e.target.value; };
+  $view.querySelectorAll('[data-h]').forEach((el) => {
+    el.oninput = el.onchange = () => {
+      const [ri, hi, k] = el.dataset.h.split(':'); bdraft.rows[ri][hi][k] = el.value;
+      $view.querySelector('#bprev').innerHTML = boardSVG({ holds: layoutHolds(bdraft.rows) });
+    };
+  });
+  $view.querySelectorAll('[data-addh]').forEach((b) => { b.onclick = () => { bdraft.rows[b.dataset.addh].push({ label: '20mm', type: 'edge', depth: 20 }); render(); }; });
+  $view.querySelectorAll('[data-poph]').forEach((b) => { b.onclick = () => { bdraft.rows[b.dataset.poph].pop(); render(); }; });
+  $view.querySelectorAll('[data-rmrow]').forEach((b) => { b.onclick = () => { bdraft.rows.splice(+b.dataset.rmrow, 1); render(); }; });
+  $view.querySelector('#addRow').onclick = () => { bdraft.rows.push([{ label: '15mm', type: 'edge', depth: 15 }, { label: '15mm', type: 'edge', depth: 15 }]); render(); };
+  $view.querySelector('#saveB').onclick = () => {
+    const holds = layoutHolds(bdraft.rows); if (!holds.length) return alert('Add at least one hold.');
+    const b = { id: bdraft.id, name: bdraft.name.trim() || 'My board', rows: bdraft.rows, holds };
+    const i = state.boards.findIndex((x) => x.id === b.id);
+    if (i >= 0) state.boards[i] = b; else state.boards.push(b);
+    save(); bdraft = null; history.replaceState(null, '', '#/'); go('/boards');
+  };
+});
+
+/* ---------- progress ---------- */
+function lineChart(points, unit) {
+  if (points.length < 2) return '<p class="empty">Log at least two entries to see a chart.</p>';
+  const W = 600, Hh = 220, P = 34;
+  const xs = points.map((p) => +new Date(p.date)), ys = points.map((p) => p.v);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1, y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const pad = (y1 - y0) * 0.15 || 1;
+  const sx = (x) => P + (W - 2 * P) * (x1 === x0 ? 0.5 : (x - x0) / (x1 - x0));
+  const sy = (y) => Hh - P - (Hh - 2 * P) * ((y - (y0 - pad)) / ((y1 + pad) - (y0 - pad)));
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${sx(+new Date(p.date)).toFixed(1)},${sy(p.v).toFixed(1)}`).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${Hh}">
+    <line class="axis" x1="${P}" y1="${Hh - P}" x2="${W - P}" y2="${Hh - P}"/>
+    <text x="${P}" y="${Hh - 12}">${new Date(x0).toLocaleDateString()}</text>
+    <text x="${W - P}" y="${Hh - 12}" text-anchor="end">${new Date(x1).toLocaleDateString()}</text>
+    <text x="4" y="${sy(y1) + 4}">${+y1.toFixed(1)}${unit}</text><text x="4" y="${sy(y0) + 4}">${+y0.toFixed(1)}${unit}</text>
+    <path class="line" d="${d}"/>${points.map((p) => `<circle r="4" cx="${sx(+new Date(p.date))}" cy="${sy(p.v)}"/>`).join('')}</svg>`;
+}
+
+route(/^\/progress$/, () => {
+  setChrome('Progress', { tab: 'progress' });
+  const u = state.settings.units;
+  const mh = state.logs.filter((l) => l.kind === 'maxhang').sort((a, b) => a.date.localeCompare(b.date));
+  const pu = state.logs.filter((l) => l.kind === 'pullup').sort((a, b) => a.date.localeCompare(b.date));
+  // last 28 days calendar
+  const days = new Set(state.history.map((s) => dayKey(s.date)));
+  const cal = []; const d = new Date(); d.setDate(d.getDate() - 27);
+  for (let i = 0; i < 28; i++) { cal.push(`<div class="${days.has(dayKey(d)) ? 'on' : ''}" title="${dayKey(d)}"></div>`); d.setDate(d.getDate() + 1); }
+  const totalHang = state.history.reduce((t, s) => t + (s.hangTime || 0), 0);
+  const best = mh.length ? Math.max(...mh.map((l) => l.pct)) : null;
+  $view.innerHTML = `
+    <div class="stat-row">
+      <div class="stat"><b>${streak()}</b><small>day streak</small></div>
+      <div class="stat"><b>${fmtLong(totalHang)}</b><small>total hang</small></div>
+      <div class="stat"><b>${best ? best + '%' : '–'}</b><small>best max hang</small></div>
+    </div>
+    <div class="section-title">Last 4 weeks</div><div class="calendar">${cal.join('')}</div>
+    <div class="section-title">Max hangs (% of bodyweight)</div>
+    ${lineChart(mh.map((l) => ({ date: l.date, v: l.pct })), '%')}
+    <div class="row" style="margin:8px 0"><button class="small" data-go="/log/maxhang">+ Log max hang</button></div>
+    <div class="section-title">Pull-ups (max reps)</div>
+    ${lineChart(pu.map((l) => ({ date: l.date, v: l.reps })), '')}
+    <div class="row" style="margin:8px 0"><button class="small" data-go="/log/pullup">+ Log pull-ups</button></div>
+    <div class="section-title">Session history</div>
+    ${state.history.length ? state.history.slice().reverse().slice(0, 50).map((s) => `<div class="card"><div class="row between"><h3>${esc(s.name)}</h3><span class="chip">${new Date(s.date).toLocaleDateString()}</span></div>
+      <p>${fmtLong(s.duration)} · ${s.hangTime}s hanging${s.completed ? '' : ' · ended early'}</p></div>`).join('') : '<p class="empty">No sessions yet. Start a workout!</p>'}
+    ${[...mh, ...pu].length ? `<div class="section-title">Logged tests</div>${[...mh, ...pu].sort((a, b) => b.date.localeCompare(a.date)).map((l) => `<div class="card row between"><span>${l.kind === 'maxhang' ? `Max hang ${l.hold}: ${l.added >= 0 ? '+' : ''}${l.added}${u} for ${l.secs}s (${l.pct}%)` : `Pull-ups: ${l.reps} reps${l.added ? ` @ +${l.added}${u}` : ''}`}<br><small class="guess">${new Date(l.date).toLocaleDateString()}</small></span><button class="small danger" data-dellog="${l.id}">✕</button></div>`).join('')}` : ''}`;
+  $view.querySelectorAll('[data-dellog]').forEach((b) => { b.onclick = () => { state.logs = state.logs.filter((l) => l.id !== b.dataset.dellog); save(); render(); }; });
+});
+
+route(/^\/log\/(maxhang|pullup)$/, (kind) => {
+  document.body.classList.remove('running');
+  setChrome(kind === 'maxhang' ? 'Log max hang' : 'Log pull-ups', { back: true, tab: 'progress' });
+  const u = state.settings.units, bw = state.settings.bodyweight;
+  $view.innerHTML = kind === 'maxhang' ? `
+    <p class="guess">Percent of bodyweight = (bodyweight + added weight) ÷ bodyweight. Your bodyweight is ${bw} ${u} (change it in Settings).</p>
+    <label class="field">Hold<input id="hold" value="20mm edge"></label>
+    <div class="grid2"><label class="field">Added weight (${u}, negative = assisted)<input id="added" type="number" step="0.5" value="0"></label>
+    <label class="field">Hang time (s)<input id="secs" type="number" value="10"></label></div>
+    <label class="field">Date<input id="date" type="date" value="${dayKey(new Date())}"></label>
+    <button class="primary block" id="saveLog">Save</button>` : `
+    <div class="grid2"><label class="field">Max reps<input id="reps" type="number" value="8"></label>
+    <label class="field">Added weight (${u})<input id="added" type="number" step="0.5" value="0"></label></div>
+    <label class="field">Date<input id="date" type="date" value="${dayKey(new Date())}"></label>
+    <button class="primary block" id="saveLog">Save</button>`;
+  $view.querySelector('#saveLog').onclick = () => {
+    const v = (id) => $view.querySelector('#' + id).value;
+    const date = new Date(v('date') + 'T12:00:00').toISOString();
+    const added = +v('added') || 0;
+    if (kind === 'maxhang') state.logs.push({ id: uid(), kind, date, hold: v('hold'), added, secs: +v('secs') || 10, pct: Math.round(100 * (bw + added) / bw) });
+    else state.logs.push({ id: uid(), kind, date, reps: +v('reps') || 0, added });
+    save(); go('/progress');
+  };
+});
+
+/* ---------- settings ---------- */
+route(/^\/settings$/, () => {
+  setChrome('Settings', { tab: 'settings' });
+  const s = state.settings;
+  const tg = (k, label) => `<div class="toggle"><span>${label}</span><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`;
+  $view.innerHTML = `
+    <div class="card">
+      <div class="grid2">
+        <label class="field">Bodyweight<input type="number" step="0.5" data-num="bodyweight" value="${s.bodyweight}"></label>
+        <label class="field">Units<select data-sel="units"><option ${s.units === 'kg' ? 'selected' : ''}>kg</option><option ${s.units === 'lb' ? 'selected' : ''}>lb</option></select></label>
+        <label class="field">Get-ready time (s)<input type="number" data-num="prep" value="${s.prep}"></label>
+        <label class="field">Weekly goal (sessions)<input type="number" data-num="weeklyGoal" value="${s.weeklyGoal || 3}"></label>
+      </div>
+    </div>
+    <div class="card">${tg('beeps', 'Beeps')}${tg('voice', 'Voice cues')}${tg('vibrate', 'Vibration (Android)')}</div>
+    <div class="section-title">Your data</div>
+    <div class="card"><p>Everything is stored on this device only.</p>
+      <div class="row wrap" style="margin-top:8px"><button id="exp">Export backup</button><label class="btn">Import backup<input id="imp" type="file" accept="application/json" hidden></label><button class="danger" id="wipe">Erase all</button></div></div>
+    <div class="section-title">HangTime</div>
+    <div class="card"><p>Import workouts from a HangTime profile export (.json). They are added to My workouts on the 2Climb Onsight board.</p>
+      <label class="btn" style="display:inline-block;margin-top:8px">Import HangTime export<input id="impHT" type="file" accept="application/json,.json" hidden></label></div>
+    <div class="section-title">Install</div>
+    <div class="card"><p>On iPhone: tap Share, then “Add to Home Screen”. On Android: open the browser menu and choose “Install app”.</p></div>
+    <p class="guess" style="text-align:center">HellHang v0.3</p>`;
+  $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
+  $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
+  $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
+  $view.querySelector('#exp').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+    a.download = `hellhang-backup-${dayKey(new Date())}.json`; a.click();
+  };
+  $view.querySelector('#imp').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const data = JSON.parse(await f.text()); state = { ...defaults(), ...data, settings: { ...defaults().settings, ...data.settings } }; save(); alert('Backup restored.'); render(); }
+    catch { alert('That file is not a valid backup.'); }
+  };
+  $view.querySelector('#impHT').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const ws = importHangTime(JSON.parse(await f.text())); state.workouts.push(...ws); save(); await alert(`Imported ${ws.length} workout${ws.length === 1 ? '' : 's'}.`); go('/'); }
+    catch { alert('That file does not look like a HangTime export.'); }
+  };
+  $view.querySelector('#wipe').onclick = async () => { if (await confirm('Erase all workouts, boards and history on this device?')) { state = { ...defaults(), seeded: true }; save(); render(); } };
+});
+
+/* ---------- global nav ---------- */
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-go]');
+  if (t) { e.preventDefault(); go(t.dataset.go); }
+});
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+if (!state.seeded) { try { state.workouts.push(...importHangTime(HANGTIME_SEED)); } catch (err) { console.error(err); } state.seeded = true; save(); }
+// Board layout changed in v0.3: re-point holds that no longer exist, using the original HangTime numbers.
+{
+  const ob = getBoard('onsight'); const ids = new Set(ob.holds.map((h) => h.id));
+  const byN = (n, side) => ob.holds.find((h) => h.n === n && (h.id.endsWith(side) || !/[LR]$/.test(h.id)))?.id || null;
+  let changed = false;
+  state.workouts.forEach((w) => w.exercises.forEach((e) => {
+    if (e.board !== 'onsight') return;
+    if (e.left && !ids.has(e.left)) { e.left = e.src ? byN(e.src.left, 'L') : null; changed = true; }
+    if (e.right && !ids.has(e.right)) { e.right = e.src ? byN(e.src.right, 'R') : null; changed = true; }
+  }));
+  if (changed) save();
+}
+render();
