@@ -6,11 +6,13 @@ const KEY = 'hellhang.v1';
 try { if (!localStorage.getItem(KEY) && localStorage.getItem('edgewise.v1')) localStorage.setItem(KEY, localStorage.getItem('edgewise.v1')); } catch {}
 const defaults = () => ({
   workouts: [], boards: [], history: [], logs: [],
-  settings: { bodyweight: 70, units: 'kg', prep: 10, voice: true, beeps: true, vibrate: true, activeBoard: 'onsight' },
+  settings: { bodyweight: 70, units: 'kg', prep: 10, voice: false, beeps: true, vibrate: true, activeBoard: 'onsight' },
 });
 let state;
 try { state = { ...defaults(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { state = defaults(); }
 state.settings = { ...defaults().settings, ...state.settings };
+// v0.4: voice is off by default; turn it off once for existing installs.
+if (!state.settings.voiceDefaultV4) { state.settings.voice = false; state.settings.voiceDefaultV4 = true; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
 
 /* ---------- HangTime import ----------
@@ -574,7 +576,7 @@ route(/^\/settings$/, () => {
         <label class="field">Weekly goal (sessions)<input type="number" data-num="weeklyGoal" value="${s.weeklyGoal || 3}"></label>
       </div>
     </div>
-    <div class="card">${tg('beeps', 'Beeps')}${tg('voice', 'Voice cues')}${tg('vibrate', 'Vibration (Android)')}</div>
+    <div class="card">${tg('beeps', 'Beeps')}${tg('voice', 'Voice cues (spoken countdown and exercise names)')}${tg('vibrate', 'Vibration (Android)')}</div>
     <div class="section-title">Your data</div>
     <div class="card"><p>Everything is stored on this device only.</p>
       <div class="row wrap" style="margin-top:8px"><button id="exp">Export backup</button><label class="btn">Import backup<input id="imp" type="file" accept="application/json" hidden></label><button class="danger" id="wipe">Erase all</button></div></div>
@@ -583,7 +585,7 @@ route(/^\/settings$/, () => {
       <label class="btn" style="display:inline-block;margin-top:8px">Import HangTime export<input id="impHT" type="file" accept="application/json,.json" hidden></label></div>
     <div class="section-title">Install</div>
     <div class="card"><p>On iPhone: tap Share, then “Add to Home Screen”. On Android: open the browser menu and choose “Install app”.</p></div>
-    <p class="guess" style="text-align:center">HellHang v0.3</p>`;
+    <p class="guess" style="text-align:center">HellHang v0.4</p>`;
   $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
   $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
   $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
