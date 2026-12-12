@@ -8,14 +8,16 @@ const H = (id, label, type, x, y, w, h, depth) => ({ id, label, type, x, y, w, h
 // (shop page: ceskyraj.com/balkna-2-climb-onsight). Depths in mm, slopers in degrees.
 // `n` = hold number used in HangTime exports; a mirrored pair shares one number.
 // GUESS: HangTime numbering assumed top-to-bottom, left-to-right, each pair counted once.
+// Number 2 (was the 1F 30 pair) has no hold on David's board.
 const O = (id, label, type, x, y, w, h, n, depth) => ({ id, label, type, x, y, w, h, n, depth });
 const ONSIGHT = {
   id: 'onsight', name: '2Climb Onsight', builtin: true,
   holds: [
     O('s30L', 'Sloper 30°', 'sloper', 160, 10, 170, 52, 0), O('s20', 'Sloper 20°', 'sloper', 330, 10, 340, 32, 1),
     O('s30R', 'Sloper 30°', 'sloper', 670, 10, 170, 52, 0),
-    O('m30L', '1F 30', 'pocket', 359, 81, 44, 44, 2, 30), O('c45', '4F 45', 'pocket', 429, 81, 142, 44, 3, 45),
-    O('m30R', '1F 30', 'pocket', 598, 81, 44, 44, 2, 30),
+    // David: his board has only two pockets in this row (the shop diagram and photos show 1F 30 / 4F 45 / 1F 30).
+    // Shape and position taken from his HangTime board image. GUESS: depth unknown.
+    O('pkL', 'Pocket', 'pocket', 372, 81, 117, 44, 3), O('pkR', 'Pocket', 'pocket', 511, 81, 117, 44, 3),
     O('e20L', '4F 20', 'edge', 27, 108, 192, 88, 4, 20), O('e20R', '4F 20', 'edge', 782, 108, 192, 88, 4, 20),
     O('t30L', '3F 30', 'pocket', 232, 151, 115, 45, 5, 30), O('d30L', '2F 30', 'pocket', 372, 151, 80, 45, 6, 30),
     O('d30R', '2F 30', 'pocket', 548, 151, 80, 45, 6, 30), O('t30R', '3F 30', 'pocket', 652, 151, 115, 45, 5, 30),
