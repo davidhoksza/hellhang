@@ -133,3 +133,10 @@ label.field input, label.field select, label.field textarea {
 .board.photo text { fill: #fff; paint-order: stroke; stroke: rgba(0,0,0,.75); stroke-width: 5px; }
 .btn.small { padding: 6px 10px; font-size: .85rem; }
 input[type=range] { width: 100%; margin-top: 6px; accent-color: var(--accent); }
+
+/* "New version ready" notice */
+.update-bar { max-width: 688px; margin: 16px 16px 0; }
+.update-bar[hidden] { display: none; }
+.update-bar p { margin: 0 0 10px; color: var(--text); }
+@media (min-width: 720px) { .update-bar { margin-inline: auto; } }
+button:disabled { opacity: .55; cursor: default; }

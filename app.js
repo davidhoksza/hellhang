@@ -1,5 +1,6 @@
 import { BUILTIN_BOARDS, BUILTIN_WORKOUTS, GRIPS, FINGERS, HOLD_ALIASES } from './data.js';
 import { HANGTIME_SEED } from './seed.js';
+import { update, startUpdates, checkForUpdate, installUpdate } from './update.js';
 
 /* ---------- storage ---------- */
 const KEY = 'hellhang.v1';
@@ -615,6 +616,34 @@ route(/^\/log\/(maxhang|pullup)$/, (kind) => {
   };
 });
 
+/* ---------- app updates ---------- */
+const UPDATE_TEXT = {
+  idle: () => '', checking: () => 'Checking for a new version…', latest: () => 'You have the latest version.',
+  ready: () => `Version ${update.next || ''} is ready to install.`.replace('  ', ' '), installing: () => 'Installing…',
+  offline: () => 'Could not check. Are you online?', failed: () => 'The download did not finish. Please try again.',
+  unsupported: () => 'Updates are not available in this browser window.',
+};
+const $updateBar = document.getElementById('updateBar');
+let updateLater = false;
+function drawUpdate() {
+  const ready = update.status === 'ready';
+  // Only on the main tabs: never during a workout or over an unsaved edit. Settings has its own card.
+  const mainTab = ['', '#/', '#/boards', '#/progress'].includes(location.hash);
+  $updateBar.hidden = !ready || updateLater || !mainTab;
+  if (!$updateBar.hidden) $updateBar.querySelector('p').textContent = `${UPDATE_TEXT.ready()} Your workouts and history stay.`;
+  const card = document.getElementById('updateCard'); if (!card) return;
+  card.querySelector('h3').textContent = `HellHang${update.current ? ` ${update.current}` : ''}`;
+  card.querySelector('#updateText').textContent = UPDATE_TEXT[update.status]();
+  const b = card.querySelector('button');
+  b.textContent = ready ? 'Install update' : 'Check for updates';
+  b.classList.toggle('primary', ready);
+  b.disabled = ['checking', 'installing', 'unsupported'].includes(update.status);
+  b.onclick = ready ? installUpdate : checkForUpdate;
+}
+$updateBar.querySelector('#updateNow').onclick = installUpdate;
+$updateBar.querySelector('#updateLater').onclick = () => { updateLater = true; drawUpdate(); };
+window.addEventListener('hashchange', drawUpdate);
+
 /* ---------- settings ---------- */
 route(/^\/settings$/, () => {
   setChrome('Settings', { tab: 'settings' });
@@ -638,7 +667,11 @@ route(/^\/settings$/, () => {
       <label class="btn" style="display:inline-block;margin-top:8px">Import HangTime export<input id="impHT" type="file" accept="application/json,.json" hidden></label></div>
     <div class="section-title">Install</div>
     <div class="card"><p>On iPhone: tap Share, then “Add to Home Screen”. On Android: open the browser menu and choose “Install app”.</p></div>
-    <p class="guess" style="text-align:center">HellHang v0.8</p>`;
+    <div class="section-title">App version</div>
+    <div class="card" id="updateCard"><h3></h3><p id="updateText" role="status"></p>
+      <p>Updating keeps your workouts, boards, history and settings.</p>
+      <button style="margin-top:8px"></button></div>`;
+  drawUpdate();
   $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
   $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
   $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
@@ -666,9 +699,9 @@ document.addEventListener('click', (e) => {
   if (t) { e.preventDefault(); go(t.dataset.go); }
 });
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
-}
+startUpdates(drawUpdate);
+// Ask the browser not to clear the training data when the phone runs low on space.
+navigator.storage?.persist?.().catch(() => {});
 if (!state.seeded) { try { state.workouts.push(...importHangTime(HANGTIME_SEED)); } catch (err) { console.error(err); } state.seeded = true; save(); }
 // Board layout changed in v0.3: re-point holds that no longer exist, using the original HangTime numbers.
 {

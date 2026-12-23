@@ -7,6 +7,7 @@ A small hangboard training app (installable PWA). No accounts, no server: everyt
 - Boards: 2Climb Onsight (with hold depths) plus generic boards and a builder for your own.
 - History: streak, 4-week calendar, session list, optional max-hang and pull-up logs.
 - Import of HangTime profile exports (Settings → Import HangTime export).
+- Updates from inside the app (Settings → App version). Workouts, boards, history and settings are kept.
 
 ## Run locally
 
@@ -14,11 +15,12 @@ Any static file server works, e.g. `python3 -m http.server` in this folder, then
 
 ## Deploy
 
-Served by GitHub Pages from the `main` branch root. Bump `VERSION` in `sw.js` on each release so phones pick up the new files.
+Served by GitHub Pages from the `main` branch root. Bump `VERSION` in `sw.js` on each release: phones only see an update when that file changes, and they keep running the installed version until the user installs the new one or closes the app. Add any new file to `FILES` there too.
 
 ## Files
 
 - `index.html`, `styles.css`, `app.js` – the app (vanilla JS modules, no build step)
 - `data.js` – boards and starter workouts
 - `seed.js` – workouts imported on first launch
+- `update.js` – finds and installs new versions
 - `sw.js`, `manifest.webmanifest`, `icon*` – offline and install support
