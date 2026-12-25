@@ -181,6 +181,8 @@ function exerciseBoard(e) {
   const board = getBoard(e.board);
   return boardSVG(board, { left: e.left, right: e.right, hands: placeHands(board, e), cls: 'board in-use', label });
 }
+// The user's own photo wins over the one shipped with the board.
+const boardPhoto = (board) => state.photos?.[board.id] || board.photo;
 function boardSVG(board, { left = null, right = null, onPick = false, cls = 'board', nums = false, hands = [], label = '' } = {}) {
   const maxY = Math.max(...board.holds.map((h) => h.y + h.h)) + 30;
   const viewH = Math.ceil(Math.max(maxY, ...hands.map((h) => h.y + HAND_H * h.k + 4)));
@@ -192,7 +194,7 @@ function boardSVG(board, { left = null, right = null, onPick = false, cls = 'boa
     return `<g data-hold="${esc(h.id)}"><rect class="hold ${sel}" x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}" rx="${rx}"/>
       <text x="${h.x + h.w / 2}" y="${h.y + h.h / 2}">${nums && h.n != null ? h.n : esc(h.w < 70 && h.depth ? h.depth : h.label)}</text></g>`;
   }).join('');
-  const ph = state.photos?.[board.id];
+  const ph = boardPhoto(board);
   const bg = ph
     ? `<image href="${ph.data}" x="${ph.x}" y="${ph.y}" width="${ph.w}" height="${ph.h}" preserveAspectRatio="none"/>`
     : `<rect class="wood" x="10" y="10" width="980" height="${maxY - 20}" rx="22"/>`;
@@ -520,7 +522,7 @@ route(/^\/boards$/, () => {
       <p>${b.holds.length} holds${b.builtin ? '' : ' · custom'}</p>
       ${boardSVG(b)}
       <div class="row wrap" style="margin-top:8px">
-        <label class="btn small">${state.photos?.[b.id] ? 'Replace photo' : 'Use a photo of your board'}<input type="file" accept="image/*" data-photo="${b.id}" hidden></label>
+        <label class="btn small">${state.photos?.[b.id] ? 'Replace photo' : b.photo ? 'Use your own photo' : 'Use a photo of your board'}<input type="file" accept="image/*" data-photo="${b.id}" hidden></label>
         ${state.photos?.[b.id] ? `<button class="small" data-go="/photo/${b.id}">Line up photo</button><button class="small danger" data-rmphoto="${b.id}">Remove photo</button>` : ''}
       </div>
       ${b.holds.some((h) => h.n != null) ? `<p class="guess">Hold numbers used by HangTime exports (my guess, please check):</p>${boardSVG(b, { nums: true })}` : ''}
@@ -541,7 +543,7 @@ route(/^\/boards$/, () => {
       } catch { alert('Could not read that image.'); }
     };
   });
-  $view.querySelectorAll('[data-rmphoto]').forEach((b) => { b.onclick = async () => { if (await confirm('Remove the photo from this board?')) { delete state.photos[b.dataset.rmphoto]; save(); render(); } }; });
+  $view.querySelectorAll('[data-rmphoto]').forEach((b) => { b.onclick = async () => { if (await confirm(getBoard(b.dataset.rmphoto).photo ? 'Remove your photo and go back to the one that comes with the app?' : 'Remove the photo from this board?')) { delete state.photos[b.dataset.rmphoto]; save(); render(); } }; });
   $view.querySelectorAll('[data-delb]').forEach((b) => {
     b.onclick = async () => { if (!(await confirm('Delete this board?'))) return; state.boards = state.boards.filter((x) => x.id !== b.dataset.delb); if (state.settings.activeBoard === b.dataset.delb) state.settings.activeBoard = 'onsight'; save(); render(); };
   });
