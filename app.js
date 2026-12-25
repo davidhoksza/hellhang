@@ -7,7 +7,7 @@ const KEY = 'hellhang.v1';
 try { if (!localStorage.getItem(KEY) && localStorage.getItem('edgewise.v1')) localStorage.setItem(KEY, localStorage.getItem('edgewise.v1')); } catch {}
 const defaults = () => ({
   workouts: [], boards: [], history: [], logs: [],
-  settings: { bodyweight: 70, units: 'kg', prep: 10, voice: false, beeps: true, vibrate: true, activeBoard: 'onsight' },
+  settings: { bodyweight: 70, units: 'kg', prep: 10, voice: false, beeps: true, vibrate: true, activeBoard: 'onsight', theme: 'lavender' },
 });
 let state;
 try { state = { ...defaults(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { state = defaults(); }
@@ -16,12 +16,23 @@ state.settings = { ...defaults().settings, ...state.settings };
 if (!state.settings.voiceDefaultV4) { state.settings.voice = false; state.settings.voiceDefaultV4 = true; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { return false; } };
 
+/* ---------- colour theme ----------
+   Colours live in styles.css; index.html applies the saved theme before the first paint. */
+const THEMES = { lavender: 'Lavender', mint: 'Mint', peach: 'Peach', sky: 'Sky', night: 'Night' };
+function applyTheme() {
+  if (!Object.hasOwn(THEMES, state.settings.theme)) state.settings.theme = 'lavender';
+  document.documentElement.dataset.palette = state.settings.theme;
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+}
+applyTheme();
+
 /* ---------- HangTime import ----------
    Export format (inferred from David's file, GUESSES marked):
    hold = hang seconds; repeat = extra hangs (hangs = repeat + 1); rest = rest between hangs;
    pause = rest before the exercise; exercise 0 = hang, 1 = pull-ups (pullups = count);
    left/right = hold number on the board (see `n` in data.js);
-   leftHand/rightHand = fingers NOT used, 1 = thumb ... 5 = pinky (GUESS); grip 1 = open hand (GUESS). */
+   leftHand/rightHand = fingers NOT used, 1 = thumb ... 5 = pinky (confirmed
+   against David's HangTime screenshots); grip 1 = open hand (GUESS). */
 function importHangTime(arr) {
   if (!Array.isArray(arr) || !arr.every((w) => Array.isArray(w.exercises))) throw new Error('not a HangTime export');
   const board = getBoard('onsight');
@@ -113,9 +124,66 @@ function buildPhases(w, prep) {
   return ph;
 }
 
+/* ---------- hands ----------
+   A left hand seen from the back (as you see it on the board): pinky on the left, thumb on the right.
+   The right hand is the same drawing mirrored. Fingers in use are long and white, the others are folded. */
+const HAND_W = 134, HAND_H = 190, FINGER_W = 25;
+const FINGER_X = [85, 58, 31, 4]; // index, middle, ring, pinky (same order as FINGERS)
+const FINGER_TIP = [10, 0, 8, 28];
+const FOLDED_TIP = 80;
+const usedFingers = (f) => (f && f.some(Boolean) ? f : FINGERS.map(() => true));
+
+function handShape(fingers) {
+  const f = usedFingers(fingers);
+  const finger = (i) => {
+    const y = f[i] ? FINGER_TIP[i] : FOLDED_TIP;
+    return `<rect class="${f[i] ? 'finger' : 'folded'}" x="${FINGER_X[i]}" y="${y}" width="${FINGER_W}" height="${122 - y}" rx="12"/>`;
+  };
+  const shapes = `<path class="palm" d="M108 118 C112 100 131 98 131 114 C131 134 122 150 104 166 Z"/>${f.map((_, i) => finger(i)).join('')}
+    <path class="palm" d="M4 108 H110 V146 Q110 160 98 170 L92 188 H26 L20 172 Q4 160 4 144 Z"/>`;
+  // Outline first, then the fills on top, so the hand reads as one shape.
+  return `<g class="hand-line">${shapes}</g><g class="hand-fill">${shapes}</g>`;
+}
+const handTransform = (side, x, y, k) => (side === 'left' ? `translate(${x} ${y}) scale(${k})` : `translate(${x + HAND_W * k} ${y}) scale(${-k} ${k})`);
+
+function handSVG(side, fingers) {
+  return `<svg class="hand" viewBox="-4 -4 ${HAND_W + 8} ${HAND_H + 8}" role="img" aria-label="${side === 'left' ? 'Left' : 'Right'} hand: ${fingersText(fingers)}"><g transform="${handTransform(side, 0, 0, 1)}">${handShape(fingers)}</g></svg>`;
+}
+
+// Put each hand under its hold, with the middle of the fingers in use on the middle of the hold.
+function placeHands(board, { left, right, fingers, fingersR }) {
+  const place = (side, holdId, fs, k) => {
+    const h = board.holds.find((x) => x.id === holdId); if (!h) return null;
+    const used = usedFingers(fs).map((on, i) => (on ? i : -1)).filter((i) => i >= 0);
+    const mid = (Math.min(...used.map((i) => FINGER_X[i])) + Math.max(...used.map((i) => FINGER_X[i])) + FINGER_W) / 2;
+    const share = left === right ? (side === 'left' ? 0.25 : 0.75) : 0.5; // both hands on one hold
+    const x = h.x + h.w * share - k * (side === 'left' ? mid : HAND_W - mid);
+    const y = h.y + Math.max(4, h.h / 2 - 16) - k * Math.min(...used.map((i) => FINGER_TIP[i]));
+    return { side, fingers: fs, x, y, k };
+  };
+  const both = (k) => [place('left', left, fingers, k), place('right', right, fingersR || fingers, k)];
+  let k = 1.2, [l, r] = both(k);
+  const overlap = () => {
+    if (!l || !r || Math.abs(l.y - r.y) > HAND_H * k) return 0;
+    return Math.min(l.x, r.x) + HAND_W * k + 4 - Math.max(l.x, r.x);
+  };
+  while (overlap() > 0 && k > 0.9) { k = +(k - 0.05).toFixed(2); [l, r] = both(k); }
+  const o = overlap();
+  if (o > 0) { const d = l.x <= r.x ? 1 : -1; l.x -= d * o / 2; r.x += d * o / 2; }
+  return [l, r].filter(Boolean);
+}
+
 /* ---------- board svg ---------- */
-function boardSVG(board, { left = null, right = null, onPick = false, cls = 'board', nums = false } = {}) {
+// The board for one exercise: only the holds in use stand out, with the hands on them.
+function exerciseBoard(e) {
+  const side = (name, hold, f) => (hold ? `${name} hand on ${holdLabel(e.board, hold) || 'a hold'}, ${fingersText(f)}` : '');
+  const label = [side('Left', e.left, e.fingers), side('Right', e.right, e.fingersR || e.fingers)].filter(Boolean).join('. ');
+  const board = getBoard(e.board);
+  return boardSVG(board, { left: e.left, right: e.right, hands: placeHands(board, e), cls: 'board in-use', label });
+}
+function boardSVG(board, { left = null, right = null, onPick = false, cls = 'board', nums = false, hands = [], label = '' } = {}) {
   const maxY = Math.max(...board.holds.map((h) => h.y + h.h)) + 30;
+  const viewH = Math.ceil(Math.max(maxY, ...hands.map((h) => h.y + HAND_H * h.k + 4)));
   const holds = board.holds.map((h) => {
     if (h.hidden) return '';
     let sel = '';
@@ -128,7 +196,7 @@ function boardSVG(board, { left = null, right = null, onPick = false, cls = 'boa
   const bg = ph
     ? `<image href="${ph.data}" x="${ph.x}" y="${ph.y}" width="${ph.w}" height="${ph.h}" preserveAspectRatio="none"/>`
     : `<rect class="wood" x="10" y="10" width="980" height="${maxY - 20}" rx="22"/>`;
-  return `<svg class="${cls}${ph ? ' photo' : ''}" viewBox="0 0 1000 ${maxY}" ${onPick ? 'data-pick="1"' : ''}>${bg}${holds}</svg>`;
+  return `<svg class="${cls}${ph ? ' photo' : ''}" viewBox="0 0 1000 ${viewH}" ${onPick ? 'data-pick="1"' : ''}${label ? ` role="img" aria-label="${esc(label)}"` : ''}>${bg}${holds}${hands.map((h) => `<g class="hand" transform="${handTransform(h.side, h.x, h.y, h.k)}">${handShape(h.fingers)}</g>`).join('')}</svg>`;
 }
 
 /* ---------- views ---------- */
@@ -163,8 +231,8 @@ route(/^\/$/, () => {
   const goal = state.settings.weeklyGoal || 3;
   const card = (w) => `<div class="card link" data-go="/workout/${w.id}">
       <div class="row between"><h3>${esc(w.name)}</h3><span class="chip ${w.builtin ? '' : 'accent'}">${w.builtin ? esc(w.level) : w.imported ? 'From HangTime' : 'Mine'}</span></div>
-      <p>${esc(w.desc || '')}</p>
-      <p><span class="chip">${fmtLong(workoutDuration(w))}</span><span class="chip">${w.exercises.length} exercise${w.exercises.length === 1 ? '' : 's'}</span><span class="chip">${fmtLong(totalHangTime(w))} hanging</span></p>
+      ${w.desc ? `<p class="clamp">${esc(w.desc)}</p>` : ''}
+      <p class="facts">${fmtLong(workoutDuration(w))} · ${w.exercises.length} exercise${w.exercises.length === 1 ? '' : 's'} · ${fmtLong(totalHangTime(w))} hanging</p>
     </div>`;
   $view.innerHTML = `
     <div class="stat-row">
@@ -184,16 +252,16 @@ route(/^\/workout\/(.+)$/, (id) => {
   const w = getWorkout(id); if (!w) return go('/');
   setChrome(w.name, { back: true, tab: 'workouts' });
   $view.innerHTML = `
-    <p class="card">${esc(w.desc || 'No description.')}<br><span class="chip">${fmtLong(workoutDuration(w))} total</span></p>
+    <div class="intro">${w.desc ? `<p>${esc(w.desc)}</p>` : ''}<p class="facts">${fmtLong(workoutDuration(w))} · ${w.exercises.length} exercise${w.exercises.length === 1 ? '' : 's'}</p></div>
     <button class="primary block" data-go="/run/${w.id}">▶ Start workout</button>
     <div class="section-title">Exercises</div>
-    ${w.exercises.map((e, i) => `<div class="card">
-        <div class="row between"><h3>${i + 1}. ${esc(e.name)}</h3><span class="row"><span class="chip">${esc(e.kind === 'pullups' ? 'Pull-ups' : e.grip)}</span><button class="small" data-go="/edit/${w.id}/${i}">Edit</button></span></div>
-        <p>${e.kind === 'pullups' ? `${e.pullups} pull-ups in ${e.hang}s` : `${e.sets > 1 ? `${e.sets} sets × ` : ''}${e.reps} hang${e.reps > 1 ? 's' : ''} · ${e.hang}s on / ${e.rest}s off`}${e.sets > 1 ? ` · ${fmt(e.setRest)} between sets` : ''}${e.restAfter && i < w.exercises.length - 1 ? ` · then ${fmt(e.restAfter)}s rest` : ''}${e.weight ? ` · ${e.weight > 0 ? '+' : ''}${e.weight} ${state.settings.units}` : ''}</p>
-        <p>${esc(getBoard(e.board).name)}: L ${esc(holdLabel(e.board, e.left) || '–')} · R ${esc(holdLabel(e.board, e.right) || '–')} · ${fingersText(e.fingers)}${e.fingersR && fingersText(e.fingersR) !== fingersText(e.fingers) ? ` (right: ${fingersText(e.fingersR)})` : ''}</p>
-        ${boardSVG(getBoard(e.board), { left: e.left, right: e.right })}
-      </div>`).join('')}
-    <div class="row">
+    ${w.exercises.map((e, i) => `<div class="card exercise">
+        <div class="row between top"><h3><span class="num">${i + 1}</span>${esc(e.name)}</h3><button class="small" data-go="/edit/${w.id}/${i}">Edit</button></div>
+        <p class="timing">${timingHTML(e)}</p>
+        ${exerciseBoard(e)}
+        <p class="caption">${captionText(e)}</p>
+      </div>${e.restAfter && i < w.exercises.length - 1 ? `<div class="rest-row"><span>Rest</span><b>${fmtUnit(e.restAfter)}</b></div>` : ''}`).join('')}
+    <div class="row actions">
       <button data-go="/edit/${w.id}" style="flex:1">${w.builtin ? 'Edit a copy' : 'Edit'}</button>
       <button id="dup" style="flex:1">Duplicate</button>
       ${w.builtin ? '' : '<button id="del" class="danger" style="flex:1">Delete</button>'}
@@ -205,6 +273,25 @@ route(/^\/workout\/(.+)$/, (id) => {
   const del = $view.querySelector('#del');
   if (del) del.onclick = async () => { if (await confirm('Delete this workout?')) { state.workouts = state.workouts.filter((x) => x.id !== w.id); save(); go('/'); } };
 });
+
+const fmtUnit = (sec) => (sec < 60 ? `${sec} s` : `${fmt(sec)} min`);
+function timingHTML(e) {
+  const parts = e.kind === 'pullups'
+    ? [`<b>${e.pullups}</b> pull-ups in <b>${fmtUnit(e.hang)}</b>`]
+    : [`<b>${e.reps}×</b> hang <b>${fmtUnit(e.hang)}</b>`, ...(e.reps > 1 ? [`rest <b>${fmtUnit(e.rest)}</b>`] : [])];
+  if (e.sets > 1) parts.push(`<b>${e.sets}</b> sets, <b>${fmtUnit(e.setRest)}</b> between`);
+  if (e.weight) parts.push(`<b>${weightText(e)}</b>`);
+  return parts.map((p) => `<span>${p}</span>`).join('');
+}
+const weightText = (e) => `${e.weight > 0 ? '+' : ''}${e.weight} ${esc(state.settings.units)}`;
+function captionText(e) {
+  const l = holdLabel(e.board, e.left), r = holdLabel(e.board, e.right);
+  const holds = l && r ? (l === r ? l : `${l} / ${r}`) : l ? `Left hand, ${l}` : r ? `Right hand, ${r}` : 'No hold picked';
+  const right = fingersText(e.fingersR || e.fingers);
+  const fl = r && !l ? right : fingersText(e.fingers), fr = l && !r ? fl : right;
+  const grip = e.kind === 'pullups' ? '' : `${e.grip} · `;
+  return esc(`${grip}${holds} · ${fl === fr ? fl : `L ${fl} / R ${fr}`}`);
+}
 
 function fingersText(f) {
   if (!f || f.every(Boolean)) return 'all fingers';
@@ -238,10 +325,11 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
         <label class="field">Board<select data-ex="${i}" data-k="board">${allBoards().map((b) => `<option value="${b.id}" ${b.id === e.board ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
         <label class="field">Grip<select data-ex="${i}" data-k="grip">${GRIPS.map((g) => `<option ${g === e.grip ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
       </div>
-      <div class="legend"><span><i style="background:var(--prep)"></i>Left hand</span><span><i style="background:var(--hang)"></i>Right hand</span><span><i style="background:var(--accent)"></i>Both</span></div>
+      <div class="legend"><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--right)"></i>Right hand</span><span><i style="background:var(--accent)"></i>Both</span></div>
       <div class="row" style="margin-bottom:6px"><button class="small hand-btn" data-hand="${i}:left">Pick left</button><button class="small hand-btn" data-hand="${i}:right">Pick right</button><span class="guess" id="pickhint${i}"></span></div>
       <div data-boardfor="${i}">${boardSVG(getBoard(e.board), { left: e.left, right: e.right, onPick: true })}</div>
       <div class="toggle"><span>Different fingers per hand</span><input type="checkbox" data-split="${i}" ${e.fingersR ? 'checked' : ''}></div>
+      <div class="hands">${handSVG('left', e.fingers)}${handSVG('right', e.fingersR || e.fingers)}</div>
       ${e.fingersR ? '<div class="guess">Left hand</div>' : ''}
       <div class="fingers">${FINGERS.map((f, fi) => `<button class="${e.fingers[fi] ? 'on' : ''}" data-finger="${i}:${fi}:fingers">${f}</button>`).join('')}</div>
       ${e.fingersR ? `<div class="guess">Right hand</div><div class="fingers">${FINGERS.map((f, fi) => `<button class="${e.fingersR[fi] ? 'on' : ''}" data-finger="${i}:${fi}:fingersR">${f}</button>`).join('')}</div>` : ''}
@@ -343,7 +431,7 @@ route(/^\/run\/(.+)$/, (id) => {
   lockScreen();
   $view.innerHTML = `<div class="timer" id="tm">
       <div style="width:100%">
-        <div class="meta" id="tmTop"></div>
+        <div class="counts" id="tmTop"></div>
         <div class="ex-name" id="tmEx"></div><div class="meta" id="tmGrip"></div>
       </div>
       <div><div class="phase" id="tmPhase"></div><div class="big" id="tmBig"></div><div class="meta" id="tmNext"></div></div>
@@ -364,11 +452,12 @@ route(/^\/run\/(.+)$/, (id) => {
     el('#tm').className = 'timer ' + (p.type === 'pull' ? 'hang' : p.type);
     el('#tmPhase').textContent = PHASE_LABEL[p.type];
     el('#tmEx').textContent = e.name;
-    el('#tmGrip').textContent = e.kind === 'pullups' ? '' : `${e.grip} · ${fingersText(e.fingers)}${e.fingersR && fingersText(e.fingersR) !== fingersText(e.fingers) ? ` / R: ${fingersText(e.fingersR)}` : ''}${e.weight ? ` · ${e.weight > 0 ? '+' : ''}${e.weight} ${state.settings.units}` : ''}`;
-    el('#tmTop').textContent = `Exercise ${p.ex + 1}/${w.exercises.length} · Set ${p.set}/${e.sets} · Rep ${p.rep}/${e.reps}`;
-    el('#tmBoard').innerHTML = boardSVG(getBoard(e.board), { left: e.left, right: e.right });
+    el('#tmGrip').innerHTML = captionText(e) + (e.weight ? ` · ${weightText(e)}` : '');
+    const count = (label, n, of) => `<div><small>${label}</small><b>${n}/${of}</b></div>`;
+    el('#tmTop').innerHTML = count('Exercise', p.ex + 1, w.exercises.length) + (e.sets > 1 ? count('Set', p.set, e.sets) : '') + count(e.kind === 'pullups' ? 'Round' : 'Hang', p.rep, e.reps);
+    el('#tmBoard').innerHTML = exerciseBoard(e);
     const nx = phases[i + 1];
-    el('#tmNext').textContent = nx ? `Next: ${PHASE_LABEL[nx.type]} ${fmt(nx.dur)}s` : 'Last one!';
+    el('#tmNext').textContent = nx ? `Next: ${PHASE_LABEL[nx.type]}, ${fmtUnit(nx.dur)}` : 'Last one!';
     if (p.type === 'hang') { beep(1320, 350, 0.35); buzz([300]); say(p.rep === 1 ? `${e.grip}. Hang` : 'Hang'); }
     else if (p.type === 'pull') { beep(1320, 350, 0.35); buzz([300]); say(`${e.pullups} pull-ups`); el('#tmPhase').textContent = `${e.pullups} pull-ups`; }
     else if (p.type === 'prep') { say(`Get ready. ${e.name}`); }
@@ -650,6 +739,9 @@ route(/^\/settings$/, () => {
   const s = state.settings;
   const tg = (k, label) => `<div class="toggle"><span>${label}</span><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`;
   $view.innerHTML = `
+    <div class="section-title" id="themeTitle" style="margin-top:8px">Colours</div>
+    <div class="themes" role="radiogroup" aria-labelledby="themeTitle">${Object.entries(THEMES).map(([k, name]) => `<button role="radio" aria-checked="${s.theme === k}" data-palette="${k}"><span class="dots">${['accent', 'hang', 'rest', 'prep'].map((c) => `<i style="background:var(--${c})"></i>`).join('')}</span>${name}</button>`).join('')}</div>
+    <div class="section-title">Training</div>
     <div class="card">
       <div class="grid2">
         <label class="field">Bodyweight<input type="number" step="0.5" data-num="bodyweight" value="${s.bodyweight}"></label>
@@ -672,6 +764,12 @@ route(/^\/settings$/, () => {
       <p>Updating keeps your workouts, boards, history and settings.</p>
       <button style="margin-top:8px"></button></div>`;
   drawUpdate();
+  $view.querySelectorAll('.themes [data-palette]').forEach((b) => {
+    b.onclick = () => {
+      s.theme = b.dataset.palette; save(); applyTheme();
+      $view.querySelectorAll('.themes [data-palette]').forEach((x) => x.setAttribute('aria-checked', x === b));
+    };
+  });
   $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
   $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
   $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
@@ -682,7 +780,7 @@ route(/^\/settings$/, () => {
   };
   $view.querySelector('#imp').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    try { const data = JSON.parse(await f.text()); state = { ...defaults(), ...data, settings: { ...defaults().settings, ...data.settings } }; save(); alert('Backup restored.'); render(); }
+    try { const data = JSON.parse(await f.text()); state = { ...defaults(), ...data, settings: { ...defaults().settings, ...data.settings } }; applyTheme(); save(); alert('Backup restored.'); render(); }
     catch { alert('That file is not a valid backup.'); }
   };
   $view.querySelector('#impHT').onchange = async (e) => {
@@ -690,7 +788,7 @@ route(/^\/settings$/, () => {
     try { const ws = importHangTime(JSON.parse(await f.text())); state.workouts.push(...ws); save(); await alert(`Imported ${ws.length} workout${ws.length === 1 ? '' : 's'}.`); go('/'); }
     catch { alert('That file does not look like a HangTime export.'); }
   };
-  $view.querySelector('#wipe').onclick = async () => { if (await confirm('Erase all workouts, boards and history on this device?')) { state = { ...defaults(), seeded: true }; save(); render(); } };
+  $view.querySelector('#wipe').onclick = async () => { if (await confirm('Erase all workouts, boards and history on this device?')) { state = { ...defaults(), seeded: true }; applyTheme(); save(); render(); } };
 });
 
 /* ---------- global nav ---------- */

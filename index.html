@@ -3,14 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#14171c">
+  <meta name="theme-color" content="#f7f4fb">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>HellHang</title>
-  <meta name="claude:search" content="A hangboard training app for climbers. Pick a workout, follow a full-screen hang and rest timer with beeps and voice cues, see which holds to use on a drawn board, and track past sessions and max hangs. Dark, phone-first interface similar to a fitness interval timer.">
+  <meta name="claude:search" content="A hangboard training app for climbers. Pick a workout, follow a full-screen hang and rest timer with beeps and voice cues, see which holds to use on a drawn board, and track past sessions and max hangs. Phone-first interface with pastel and dark colour themes, similar to a fitness interval timer.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
+  <script>
+    // Apply the saved colour theme before the first paint.
+    try { document.documentElement.dataset.palette = JSON.parse(localStorage.getItem('hellhang.v1')).settings.theme || 'lavender'; } catch {}
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
