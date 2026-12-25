@@ -444,7 +444,7 @@ function hasUnsaved() {
 }
 async function askDiscard() {
   asking = true;
-  const discard = await ask('You have changes that are not saved.', 'Discard changes', 'Keep editing');
+  const discard = !(await ask('You have changes that are not saved.', 'Keep editing', 'Discard changes'));
   asking = false;
   if (discard) draft = null;
   return discard;
