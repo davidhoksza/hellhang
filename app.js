@@ -88,7 +88,7 @@ const go = (h) => { location.hash = h; };
 function ask(msg, okLabel = 'OK', cancel = true) {
   return new Promise((res) => {
     const d = document.createElement('div'); d.className = 'modal';
-    d.innerHTML = `<div class="modal-box"><p></p><div class="row">${cancel ? '<button data-r="0">Cancel</button>' : ''}<button class="primary" data-r="1"></button></div></div>`;
+    d.innerHTML = `<div class="modal-box"><p></p><div class="row">${cancel ? `<button data-r="0">${cancel === true ? 'Cancel' : cancel}</button>` : ''}<button class="primary" data-r="1"></button></div></div>`;
     d.querySelector('p').textContent = msg; d.querySelector('[data-r="1"]').textContent = okLabel;
     d.onclick = (e) => { const b = e.target.closest('[data-r]'); if (b) { d.remove(); res(b.dataset.r === '1'); } };
     document.body.appendChild(d);
@@ -216,7 +216,7 @@ function render() {
   for (const [re, fn] of routes) { const m = h.match(re); if (m) { fn(...m.slice(1)); window.scrollTo(0, 0); if (goal) $view.querySelector(goal)?.scrollIntoView({ block: 'start' }); return; } }
   go('/');
 }
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => { if (!holdForUnsaved()) render(); });
 
 function streak() {
   const days = new Set(state.history.map((s) => dayKey(s.date)));
@@ -318,6 +318,8 @@ function fitNotes(e) {
 
 /* Workout editor */
 let draft = null;
+let saved = ''; // the draft as it was when the editor opened, to notice unsaved changes
+let editHash = '';
 let editing = null; // the exercise last worked on, so that saving returns to it
 let picking = new WeakMap(); // exercise -> the hand that the next tapped hold is for
 const pickHand = (e) => picking.get(e) || (!e.left ? 'left' : !e.right ? 'right' : 'left');
@@ -328,10 +330,12 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
     if (src?.builtin) { const c = clone(src); c.id = 'w-' + uid(); c.builtin = false; c.name = src.name + ' (my copy)'; state.workouts.unshift(c); save(); history.replaceState(null, '', '#/edit/' + c.id + (focus ? '/' + focus : '')); return render(); }
     draft = src ? clone(src) : { id: 'w-' + uid(), name: '', desc: '', level: 'Custom', exercises: [] };
     draft._for = id;
+    saved = JSON.stringify(draft);
     editing = draft.exercises[focus] || null;
     // Only when the editor opens: later redraws must stay where the user is.
     if (editing) setTimeout(() => $view.querySelector(`[data-card="${focus}"]`)?.scrollIntoView({ block: 'start' }), 0);
   }
+  editHash = location.hash;
   const keep = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
   setChrome(id === 'new' ? 'New workout' : 'Edit workout', { back: true, tab: 'workouts' });
   const n = (k, e, i, label, step = 1) => `<label class="field">${label}<input type="number" inputmode="numeric" min="0" step="${step}" data-ex="${i}" data-k="${k}" value="${e[k]}"></label>`;
@@ -427,6 +431,40 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
     save(); draft = null; history.replaceState(null, '', '#/'); go('/workout/' + w.id);
   };
 });
+
+/* Unsaved changes: ask before leaving the editor.
+   Android's back button or gesture and the back arrow change the address first, so the editor stays on screen while
+   asking and its address is put back if the user stays. Taps on the tab bar are held before they go anywhere. */
+history.scrollRestoration = 'manual'; // going back must not scroll the editor that is still showing
+let asking = false;
+function hasUnsaved() {
+  if (!draft || !$view.querySelector('#saveW')) return false;
+  if ($view.contains(document.activeElement)) document.activeElement.blur(); // stores a field that is still being typed in
+  return JSON.stringify(draft) !== saved;
+}
+async function askDiscard() {
+  asking = true;
+  const discard = await ask('You have changes that are not saved.', 'Discard changes', 'Keep editing');
+  asking = false;
+  if (discard) draft = null;
+  return discard;
+}
+function holdForUnsaved() {
+  if (asking) return true;
+  if (location.hash === editHash || !hasUnsaved()) return false;
+  askDiscard().then((discard) => {
+    if (discard) return render();
+    if (location.hash !== editHash) history.pushState(null, '', editHash);
+    drawUpdate();
+  });
+  return true;
+}
+document.querySelector('.tabbar').addEventListener('click', async (e) => {
+  const a = e.target.closest('a'); if (!a || !hasUnsaved()) return;
+  e.preventDefault();
+  if (await askDiscard()) go(a.getAttribute('href').slice(1));
+});
+window.addEventListener('beforeunload', (e) => { if (hasUnsaved()) e.preventDefault(); });
 
 /* ---------- timer ---------- */
 let T = null;
