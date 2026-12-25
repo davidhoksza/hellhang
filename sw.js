@@ -1,6 +1,6 @@
 // Offline cache. Bump VERSION on each release: it is also the number shown in Settings.
-const VERSION = 'hellhang-v0.11.0';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'update.js', 'data.js', 'seed.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'hellhang-v0.12.0';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'update.js', 'data.js', 'seed.js', 'manifest.webmanifest', 'onsight.webp', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 // A new version downloads completely, then waits until the user installs it (update.js) or closes the app.
 // 'reload' skips the browser's HTTP cache, so a release never mixes old and new files.
 self.addEventListener('install', (e) => {

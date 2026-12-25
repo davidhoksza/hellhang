@@ -13,6 +13,8 @@ const O = (id, label, type, x, y, w, h, n, depth) => ({ id, label, type, x, y, w
 export const HOLD_ALIASES = { t30L: 'w30L', t30R: 'w30R', d30L: 'd25L', d30R: 'd25R', e35L: 'e40L', e35R: 'e40R', m45L: 'm30L', m45R: 'm30R', m30L: 'm30L', m30R: 'm30R', c45: 'pkL' };
 const ONSIGHT = {
   id: 'onsight', name: '2Climb Onsight', builtin: true,
+  // Shipped photo, lined up with the holds below. A photo the user adds replaces it.
+  photo: { data: 'onsight.webp', x: 5, y: 4, w: 990, h: 290 },
   holds: [
     O('s30L', 'Sloper 30°', 'sloper', 160, 10, 159, 52, 0), O('s20', 'Sloper 20°', 'sloper', 319, 10, 362, 34, 1),
     O('s30R', 'Sloper 30°', 'sloper', 681, 10, 159, 52, 0),
