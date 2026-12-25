@@ -146,8 +146,10 @@ function handShape(fingers) {
 }
 const handTransform = (side, x, y, k) => (side === 'left' ? `translate(${x} ${y}) scale(${k})` : `translate(${x + HAND_W * k} ${y}) scale(${-k} ${k})`);
 
-function handSVG(side, fingers) {
-  return `<svg class="hand" viewBox="-4 -4 ${HAND_W + 8} ${HAND_H + 8}" role="img" aria-label="${side === 'left' ? 'Left' : 'Right'} hand: ${fingersText(fingers)}"><g transform="${handTransform(side, 0, 0, 1)}">${handShape(fingers)}</g></svg>`;
+// `pick` (exercise index and list name) adds a tap area over each finger.
+function handSVG(side, fingers, pick) {
+  const taps = FINGER_X.map((x, i) => `<rect class="tap" data-finger="${pick}:${i}" x="${x - 1}" y="-4" width="${FINGER_W + 2}" height="126"/>`).join('');
+  return `<svg class="hand" viewBox="-4 -4 ${HAND_W + 8} ${HAND_H + 8}" role="img" aria-label="${side === 'left' ? 'Left' : 'Right'} hand: ${fingersText(fingers)}"><g transform="${handTransform(side, 0, 0, 1)}">${handShape(fingers)}${taps}</g></svg>`;
 }
 
 // Put each hand under its hold, with the middle of the fingers in use on the middle of the hold.
@@ -205,11 +207,13 @@ function boardSVG(board, { left = null, right = null, onPick = false, cls = 'boa
 const routes = [];
 const route = (re, fn) => routes.push([re, fn]);
 
+let scrollGoal = null; // selector of the card to show after the next render, instead of the top of the page
 function render() {
+  const goal = scrollGoal; scrollGoal = null;
   stopTimer();
   document.body.classList.remove('running');
   const h = location.hash.slice(1) || '/';
-  for (const [re, fn] of routes) { const m = h.match(re); if (m) { fn(...m.slice(1)); window.scrollTo(0, 0); return; } }
+  for (const [re, fn] of routes) { const m = h.match(re); if (m) { fn(...m.slice(1)); window.scrollTo(0, 0); if (goal) $view.querySelector(goal)?.scrollIntoView({ block: 'start' }); return; } }
   go('/');
 }
 window.addEventListener('hashchange', render);
@@ -257,7 +261,7 @@ route(/^\/workout\/(.+)$/, (id) => {
     <div class="intro">${w.desc ? `<p>${esc(w.desc)}</p>` : ''}<p class="facts">${fmtLong(workoutDuration(w))} · ${w.exercises.length} exercise${w.exercises.length === 1 ? '' : 's'}</p></div>
     <button class="primary block" data-go="/run/${w.id}">▶ Start workout</button>
     <div class="section-title">Exercises</div>
-    ${w.exercises.map((e, i) => `<div class="card exercise">
+    ${w.exercises.map((e, i) => `<div class="card exercise" data-card="${i}">
         <div class="row between top"><h3><span class="num">${i + 1}</span>${esc(e.name)}</h3><button class="small" data-go="/edit/${w.id}/${i}">Edit</button></div>
         <p class="timing">${timingHTML(e)}</p>
         ${exerciseBoard(e)}
@@ -300,8 +304,23 @@ function fingersText(f) {
   return FINGERS.filter((_, i) => f[i]).join(' + ');
 }
 
+// How many fingers fit a hold, from labels such as "2F 25" (null = no limit known).
+function holdFingers(boardId, holdId) {
+  const l = holdLabel(boardId, holdId) || '';
+  return /^mono/i.test(l) ? 1 : +(l.match(/^([1-4])F\b/)?.[1]) || null;
+}
+function fitNotes(e) {
+  return [['left', 'Left', e.fingers], ['right', 'Right', e.fingersR || e.fingers]].map(([side, name, f]) => {
+    const max = holdFingers(e.board, e[side]), n = f.filter(Boolean).length;
+    return max && n > max ? `${name} hand: ${n} fingers are on, but this hold fits ${max}.` : '';
+  }).filter(Boolean);
+}
+
 /* Workout editor */
 let draft = null;
+let editing = null; // the exercise last worked on, so that saving returns to it
+let picking = new WeakMap(); // exercise -> the hand that the next tapped hold is for
+const pickHand = (e) => picking.get(e) || (!e.left ? 'left' : !e.right ? 'right' : 'left');
 route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
   if (!draft || draft._for !== id) {
     const src = id === 'new' ? null : getWorkout(id);
@@ -309,14 +328,19 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
     if (src?.builtin) { const c = clone(src); c.id = 'w-' + uid(); c.builtin = false; c.name = src.name + ' (my copy)'; state.workouts.unshift(c); save(); history.replaceState(null, '', '#/edit/' + c.id + (focus ? '/' + focus : '')); return render(); }
     draft = src ? clone(src) : { id: 'w-' + uid(), name: '', desc: '', level: 'Custom', exercises: [] };
     draft._for = id;
+    editing = draft.exercises[focus] || null;
+    // Only when the editor opens: later redraws must stay where the user is.
+    if (editing) setTimeout(() => $view.querySelector(`[data-card="${focus}"]`)?.scrollIntoView({ block: 'start' }), 0);
   }
   const keep = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
   setChrome(id === 'new' ? 'New workout' : 'Edit workout', { back: true, tab: 'workouts' });
   const n = (k, e, i, label, step = 1) => `<label class="field">${label}<input type="number" inputmode="numeric" min="0" step="${step}" data-ex="${i}" data-k="${k}" value="${e[k]}"></label>`;
+  // The left hand's buttons run pinky to index, like the drawing above them.
+  const fingerRow = (f, key, mirror) => { const b = FINGERS.map((name, fi) => `<button class="${f[fi] ? 'on' : ''}" aria-pressed="${!!f[fi]}" data-finger="${key}:${fi}">${name}</button>`); return `<div class="fingers">${(mirror ? b.reverse() : b).join('')}</div>`; };
   $view.innerHTML = `
     <label class="field">Name<input id="wname" value="${esc(draft.name)}" placeholder="e.g. Tuesday strength"></label>
     <label class="field">Description<textarea id="wdesc" rows="2">${esc(draft.desc)}</textarea></label>
-    ${draft.exercises.map((e, i) => `<div class="card">
+    ${draft.exercises.map((e, i) => `<div class="card" data-card="${i}">
       <div class="row between"><h3>Exercise ${i + 1}</h3>
         <div class="row"><button class="small" data-mv="${i}:-1">↑</button><button class="small" data-mv="${i}:1">↓</button><button class="small" data-dupex="${i}">⧉</button><button class="small danger" data-rm="${i}">✕</button></div></div>
       <div class="grid2">
@@ -328,13 +352,15 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
         <label class="field">Grip<select data-ex="${i}" data-k="grip">${GRIPS.map((g) => `<option ${g === e.grip ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
       </div>
       <div class="legend"><span><i style="background:var(--left)"></i>Left hand</span><span><i style="background:var(--right)"></i>Right hand</span><span><i style="background:var(--accent)"></i>Both</span></div>
-      <div class="row" style="margin-bottom:6px"><button class="small hand-btn" data-hand="${i}:left">Pick left</button><button class="small hand-btn" data-hand="${i}:right">Pick right</button><span class="guess" id="pickhint${i}"></span></div>
+      <div class="hand-pick">${['left', 'right'].map((h) => `<button class="small ${h}" data-hand="${i}:${h}" aria-pressed="${pickHand(e) === h}">${h === 'left' ? 'Left' : 'Right'}: ${esc(holdLabel(e.board, e[h]) || 'no hold')}</button>`).join('')}</div>
+      <p class="guess">Tap a hold for the ${pickHand(e)} hand. Tap it again to clear it.</p>
       <div data-boardfor="${i}">${boardSVG(getBoard(e.board), { left: e.left, right: e.right, onPick: true })}</div>
       <div class="toggle"><span>Different fingers per hand</span><input type="checkbox" data-split="${i}" ${e.fingersR ? 'checked' : ''}></div>
-      <div class="hands">${handSVG('left', e.fingers)}${handSVG('right', e.fingersR || e.fingers)}</div>
-      ${e.fingersR ? '<div class="guess">Left hand</div>' : ''}
-      <div class="fingers">${FINGERS.map((f, fi) => `<button class="${e.fingers[fi] ? 'on' : ''}" data-finger="${i}:${fi}:fingers">${f}</button>`).join('')}</div>
-      ${e.fingersR ? `<div class="guess">Right hand</div><div class="fingers">${FINGERS.map((f, fi) => `<button class="${e.fingersR[fi] ? 'on' : ''}" data-finger="${i}:${fi}:fingersR">${f}</button>`).join('')}</div>` : ''}
+      <div class="hands">${handSVG('left', e.fingers, `${i}:fingers`)}${handSVG('right', e.fingersR || e.fingers, `${i}:${e.fingersR ? 'fingersR' : 'fingers'}`)}</div>
+      <div class="guess">${e.fingersR ? 'Left hand' : 'Both hands'}</div>
+      ${fingerRow(e.fingers, `${i}:fingers`, e.fingersR)}
+      ${e.fingersR ? `<div class="guess">Right hand</div>${fingerRow(e.fingersR, `${i}:fingersR`)}` : ''}
+      ${fitNotes(e).map((t) => `<p class="fit-note">${t}</p>`).join('')}
       ${e.kind === 'pullups' ? `<div class="grid2">${n('pullups', e, i, 'Pull-ups')}${n('hang', e, i, 'Time for them (s)')}</div>` : `<div class="grid3">${n('hang', e, i, 'Hang (s)')}${n('rest', e, i, 'Rest (s)')}${n('reps', e, i, 'Hangs per set')}</div>`}
       <div class="grid3">${n('sets', e, i, 'Sets')}${n('setRest', e, i, 'Set rest (s)')}${n('restAfter', e, i, 'Rest after (s)')}</div>
       <label class="field">Added weight (${state.settings.units}, negative = assisted)<input type="number" step="0.5" data-ex="${i}" data-k="weight" value="${e.weight}"></label>
@@ -343,39 +369,45 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
     <div style="height:10px"></div>
     <button class="primary block" id="saveW">Save workout</button>`;
 
-  const picking = {};
+  $view.querySelectorAll('[data-card]').forEach((c) => {
+    const touch = () => { editing = draft.exercises[+c.dataset.card]; };
+    c.addEventListener('click', touch, true); c.addEventListener('change', touch, true);
+  });
   $view.querySelector('#wname').oninput = (ev) => { draft.name = ev.target.value; };
   $view.querySelector('#wdesc').oninput = (ev) => { draft.desc = ev.target.value; };
   $view.querySelectorAll('[data-ex]').forEach((el) => {
     el.onchange = () => {
       const e = draft.exercises[+el.dataset.ex]; const k = el.dataset.k;
       e[k] = el.type === 'number' ? Math.max(k === 'weight' ? -999 : (k === 'reps' || k === 'sets') ? 1 : 0, +el.value || 0) : el.value;
+      if (el.type === 'number') el.value = e[k];
       if (k === 'board') { e.left = e.right = null; }
       if (k === 'board' || k === 'kind') { if (e.kind === 'pullups' && !e.pullups) e.pullups = 5; keep(); }
     };
   });
   $view.querySelectorAll('[data-hand]').forEach((b) => {
-    b.onclick = () => { const [i, hand] = b.dataset.hand.split(':'); picking[i] = hand; $view.querySelector('#pickhint' + i).textContent = `Tap a hold for the ${hand} hand`; };
+    b.onclick = () => { const [i, hand] = b.dataset.hand.split(':'); picking.set(draft.exercises[+i], hand); keep(); };
   });
   $view.querySelectorAll('[data-boardfor]').forEach((wrap) => {
     wrap.onclick = (ev) => {
       const g = ev.target.closest('[data-hold]'); if (!g) return;
-      const i = wrap.dataset.boardfor; const e = draft.exercises[i]; const hold = g.dataset.hold;
-      const hand = picking[i] || (!e.left ? 'left' : !e.right ? 'right' : 'left');
-      e[hand] = e[hand] === hold ? null : hold;
-      // one-handed or two-handed: tapping same hold for both is allowed
-      delete picking[i]; keep();
+      const e = draft.exercises[+wrap.dataset.boardfor]; const hold = g.dataset.hold; const hand = pickHand(e);
+      e[hand] = e[hand] === hold ? null : hold; // both hands may be on the same hold
+      // Stay on this hand so it can be corrected, unless the other one still needs a hold.
+      const other = hand === 'left' ? 'right' : 'left';
+      picking.set(e, e[hand] && !e[other] ? other : hand); keep();
     };
   });
   $view.querySelectorAll('[data-finger]').forEach((b) => {
-    b.onclick = () => { const [i, fi, key] = b.dataset.finger.split(':'); const f = draft.exercises[+i][key]; f[+fi] = !f[+fi]; if (!f.some(Boolean)) f[+fi] = true; keep(); };
+    b.onclick = () => { const [i, key, fi] = b.dataset.finger.split(':'); const f = draft.exercises[+i][key]; f[+fi] = !f[+fi]; if (!f.some(Boolean)) f[+fi] = true; keep(); };
   });
   $view.querySelectorAll('[data-split]').forEach((c) => { c.onchange = () => { const e = draft.exercises[+c.dataset.split]; if (c.checked) e.fingersR = e.fingers.slice(); else delete e.fingersR; keep(); }; });
   $view.querySelectorAll('[data-dupex]').forEach((b) => { b.onclick = () => { const i = +b.dataset.dupex; draft.exercises.splice(i + 1, 0, clone(draft.exercises[i])); keep(); }; });
-  if (focus) setTimeout(() => $view.querySelectorAll('.card')[+focus]?.scrollIntoView({ block: 'start' }), 0);
   $view.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { draft.exercises.splice(+b.dataset.rm, 1); keep(); }; });
   $view.querySelectorAll('[data-mv]').forEach((b) => {
-    b.onclick = () => { const [i, d] = b.dataset.mv.split(':').map(Number); const j = i + d; if (j < 0 || j >= draft.exercises.length) return; const a = draft.exercises; [a[i], a[j]] = [a[j], a[i]]; keep(); };
+    b.onclick = () => { const [i, d] = b.dataset.mv.split(':').map(Number); const j = i + d; if (j < 0 || j >= draft.exercises.length) return; const a = draft.exercises; [a[i], a[j]] = [a[j], a[i]];
+      // Follow the moved exercise, so the same one stays under the thumb.
+      const top = (n) => $view.querySelector(`[data-card="${n}"]`).getBoundingClientRect().top;
+      const was = top(i); keep(); window.scrollBy(0, top(j) - was); };
   });
   $view.querySelector('#addEx').onclick = () => {
     const prev = draft.exercises.at(-1);
@@ -383,6 +415,7 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
       name: 'Hang 1', board: state.settings.activeBoard, left: null, right: null, grip: 'Half crimp', fingers: [true, true, true, true],
       hang: 10, rest: 5, reps: 1, sets: 3, setRest: 120, restAfter: 180, weight: 0,
     });
+    editing = draft.exercises.at(-1);
     keep();
   };
   $view.querySelector('#saveW').onclick = () => {
@@ -390,6 +423,7 @@ route(/^\/edit\/([^/]+)(?:\/(\d+))?$/, (id, focus) => {
     const w = clone(draft); delete w._for; w.name = w.name.trim() || 'My workout';
     const idx = state.workouts.findIndex((x) => x.id === w.id);
     if (idx >= 0) state.workouts[idx] = w; else state.workouts.unshift(w);
+    const at = draft.exercises.indexOf(editing); if (at >= 0) scrollGoal = `[data-card="${at}"]`;
     save(); draft = null; history.replaceState(null, '', '#/'); go('/workout/' + w.id);
   };
 });
