@@ -4,6 +4,8 @@ A small hangboard training app (installable PWA). No accounts, no server: everyt
 
 - Full-screen hang / rest timer with beeps, voice cues and vibration; keeps the screen awake.
 - Workouts made of exercises (hangs or pull-ups) with holds picked on a drawing of the board, grip, fingers per hand, timings and added weight.
+- Drawn hands on the board show which fingers to use for each exercise.
+- Colour themes: Lavender (default), Mint, Peach, Sky and Night (Settings → Colours).
 - Boards: 2Climb Onsight (with hold depths) plus generic boards and a builder for your own.
 - History: streak, 4-week calendar, session list, optional max-hang and pull-up logs.
 - Import of HangTime profile exports (Settings → Import HangTime export).
