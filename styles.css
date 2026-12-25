@@ -272,3 +272,10 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--mark); }
 .themes button[aria-checked="true"] { border-color: var(--mark); }
 .themes .dots { display: flex; gap: 6px; margin-bottom: 12px; }
 .themes .dots i { width: 22px; height: 22px; border-radius: 50%; }
+
+/* "New version ready" notice */
+.update-bar { max-width: 688px; margin: 16px 16px 0; }
+.update-bar[hidden] { display: none; }
+.update-bar p { margin: 0 0 10px; color: var(--text); }
+@media (min-width: 720px) { .update-bar { margin-inline: auto; } }
+button:disabled { opacity: .55; cursor: default; }
