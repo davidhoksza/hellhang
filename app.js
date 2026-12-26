@@ -7,7 +7,7 @@ const KEY = 'hellhang.v1';
 try { if (!localStorage.getItem(KEY) && localStorage.getItem('edgewise.v1')) localStorage.setItem(KEY, localStorage.getItem('edgewise.v1')); } catch {}
 const defaults = () => ({
   workouts: [], boards: [], history: [], logs: [],
-  settings: { bodyweight: 70, units: 'kg', prep: 10, voice: false, beeps: true, vibrate: true, activeBoard: 'onsight', theme: 'lavender' },
+  settings: { bodyweight: 70, units: 'kg', prep: 10, voice: false, beeps: true, vibrate: true, activeBoard: 'onsight', theme: 'lavender', endSound: 'three' },
 });
 let state;
 try { state = { ...defaults(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { state = defaults(); }
@@ -470,15 +470,65 @@ window.addEventListener('beforeunload', (e) => { if (hasUnsaved()) e.preventDefa
 let T = null;
 let audio = null;
 let wakeLock = null;
+const audioCtx = () => (audio = audio || new (window.AudioContext || window.webkitAudioContext)());
 function beep(freq = 880, ms = 120, vol = 0.25) {
   if (!state.settings.beeps) return;
   try {
-    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-    const o = audio.createOscillator(); const g = audio.createGain();
+    const a = audioCtx();
+    const o = a.createOscillator(); const g = a.createGain();
     o.frequency.value = freq; o.type = 'sine'; g.gain.value = vol;
-    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + ms / 1000);
+    o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + ms / 1000);
   } catch {}
 }
+
+/* ---------- end of hang sound ----------
+   Chosen in Settings. Each sound is a list of tones: at = start (s), dur = length (s), f = pitch (Hz),
+   ring = fades out like a struck bell, trill = fast wobble like the pea in a whistle.
+   Only 'three' counts down (the timer beeps at 3, 2 and 1); the others sound once, when the hang is over. */
+const REST_TONE = { at: 0, dur: 0.3, f: 660, vol: 0.25 };
+const bell = (at) => [[1, 0.3], [2.01, 0.18], [2.76, 0.12], [4.07, 0.07]].map(([k, vol]) => ({ at, dur: 1.4, f: 620 * k, vol, ring: true }));
+const END_SOUNDS = {
+  three: { name: 'Three short beeps', hint: 'Counts down the last 3 seconds', tones: [REST_TONE] },
+  long: { name: 'One longer beep', tones: [{ at: 0, dur: 0.9, f: 660, vol: 0.35 }] },
+  double: { name: 'Double beep', tones: [0, 0.24].map((at) => ({ at, dur: 0.14, f: 990, vol: 0.35 })) },
+  falling: { name: 'Falling tones', tones: [1047, 784, 523].map((f, i) => ({ at: i * 0.17, dur: i === 2 ? 0.4 : 0.16, f, vol: 0.35 })) },
+  bell: { name: 'Boxing bell', tones: [...bell(0), ...bell(0.3)] },
+  whistle: { name: 'Whistle', tones: [{ at: 0, dur: 0.75, f: 2700, vol: 0.3, trill: true }] },
+  buzzer: { name: 'Buzzer', tones: [{ at: 0, dur: 0.8, f: 233, vol: 0.16, type: 'square' }, { at: 0, dur: 0.8, f: 311, vol: 0.12, type: 'square' }] },
+  none: { name: 'No sound', tones: [] },
+};
+const endSoundKey = () => (Object.hasOwn(END_SOUNDS, state.settings.endSound) ? state.settings.endSound : 'three');
+const endLength = (key) => Math.max(0, ...END_SOUNDS[key].tones.map((t) => t.at + t.dur));
+let playing = [];
+function stopTones() { playing.forEach((o) => { try { o.stop(); } catch {} }); playing = []; }
+function playTones(tones) {
+  if (!state.settings.beeps) return;
+  stopTones();
+  try {
+    const a = audioCtx(); if (a.state === 'suspended') a.resume();
+    const now = a.currentTime + 0.02;
+    tones.forEach(({ at, dur, f, vol, type = 'sine', ring, trill }) => {
+      const t = now + at; const o = a.createOscillator(); const g = a.createGain();
+      o.type = type; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.008);
+      if (ring) g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      else { g.gain.setValueAtTime(vol, t + dur - 0.02); g.gain.linearRampToValueAtTime(0, t + dur); }
+      if (trill) {
+        const w = a.createOscillator(); const depth = a.createGain();
+        w.frequency.value = 32; depth.gain.value = 160;
+        w.connect(depth).connect(o.frequency); w.start(t); w.stop(t + dur); playing.push(w);
+      }
+      o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur); playing.push(o);
+    });
+  } catch {}
+}
+// The Try button plays what the timer would, countdown included.
+function tryEndSound(key) {
+  const { tones } = END_SOUNDS[key];
+  if (key !== 'three') return playTones(tones);
+  playTones([...[0, 1, 2].map((at) => ({ at, dur: 0.12, f: 880, vol: 0.25 })), ...tones.map((t) => ({ ...t, at: t.at + 3 }))]);
+}
+window.addEventListener('hashchange', stopTones);
 function say(text) {
   if (!state.settings.voice || !('speechSynthesis' in window)) return;
   speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; speechSynthesis.speak(u);
@@ -518,7 +568,11 @@ route(/^\/run\/(.+)$/, (id) => {
   const total = phases.reduce((t, p) => t + p.dur, 0);
   const el = (x) => $view.querySelector(x);
 
+  const isWork = (p) => p?.type === 'hang' || p?.type === 'pull';
+  // The countdown always runs before a hang starts; at the end of a hang only if that sound is chosen.
+  const countsDown = (i) => !isWork(phases[i]) || isWork(phases[i + 1]) || endSoundKey() === 'three';
   function enter(i) {
+    const afterWork = i > T.i && isWork(phases[T.i]);
     T.i = i; T.lastSec = null;
     if (i >= phases.length) return finish(true);
     const p = phases[i]; T.left = p.dur;
@@ -535,10 +589,11 @@ route(/^\/run\/(.+)$/, (id) => {
     if (p.type === 'hang') { beep(1320, 350, 0.35); buzz([300]); say(p.rep === 1 ? `${e.grip}. Hang` : 'Hang'); }
     else if (p.type === 'pull') { beep(1320, 350, 0.35); buzz([300]); say(`${e.pullups} pull-ups`); el('#tmPhase').textContent = `${e.pullups} pull-ups`; }
     else if (p.type === 'prep') { say(`Get ready. ${e.name}`); }
-    else if (p.type === 'exrest') { beep(660, 300); buzz([150, 80, 150]); say(`Rest. Next: ${e.name}`); }
-    else { beep(660, 300); buzz([150, 80, 150]); say(p.type === 'setrest' ? `Set done. Rest ${fmt(p.dur)} seconds` : 'Rest'); }
+    else if (p.type === 'exrest') { restSound(afterWork); buzz([150, 80, 150]); say(`Rest. Next: ${e.name}`); }
+    else { restSound(afterWork); buzz([150, 80, 150]); say(p.type === 'setrest' ? `Set done. Rest ${fmt(p.dur)} seconds` : 'Rest'); }
     draw();
   }
+  function restSound(afterWork) { playTones(afterWork ? END_SOUNDS[endSoundKey()].tones : [REST_TONE]); }
   function draw() {
     const p = phases[T.i]; if (!p) return;
     el('#tmBig').textContent = fmt(Math.ceil(T.left));
@@ -552,7 +607,7 @@ route(/^\/run\/(.+)$/, (id) => {
     T.left -= dt;
     if (p.type === 'hang' || p.type === 'pull') T.hangDone += dt;
     const sec = Math.ceil(T.left);
-    if (sec !== T.lastSec && sec <= 3 && sec > 0) { beep(880, 120); if (sec <= 3 && p.dur > 4 && p.type !== 'hang' && p.type !== 'pull') say(String(sec)); }
+    if (sec !== T.lastSec && sec <= 3 && sec > 0) { if (countsDown(T.i)) beep(880, 120); if (sec <= 3 && p.dur > 4 && p.type !== 'hang' && p.type !== 'pull') say(String(sec)); }
     T.lastSec = sec;
     if (T.left <= 0) enter(T.i + 1); else draw();
   }
@@ -573,7 +628,13 @@ route(/^\/run\/(.+)$/, (id) => {
     el('#tmQuit').textContent = 'Close';
     el('#tmQuit').onclick = () => go('/progress');
     el('#tmLog').onclick = () => go('/log/maxhang');
-    if (completed) { beep(1320, 200); setTimeout(() => beep(1760, 400), 220); say('Workout complete. Nice work.'); }
+    if (completed) {
+      // The last hang ends with the chosen sound too, then the closing melody.
+      const key = endSoundKey(); const own = key === 'three' ? [] : END_SOUNDS[key].tones;
+      const at = own.length ? endLength(key) + 0.25 : 0;
+      playTones([...own, { at, dur: 0.2, f: 1320, vol: 0.25 }, { at: at + 0.22, dur: 0.4, f: 1760, vol: 0.25 }]);
+      say('Workout complete. Nice work.');
+    }
   }
   el('#tmPause').onclick = () => { T.paused = !T.paused; el('#tmPause').textContent = T.paused ? 'Resume' : 'Pause'; if (T.paused) speechSynthesis?.cancel(); };
   el('#tmSkip').onclick = () => enter(T.i + 1);
@@ -825,6 +886,12 @@ route(/^\/settings$/, () => {
       </div>
     </div>
     <div class="card">${tg('beeps', 'Beeps')}${tg('voice', 'Voice cues (spoken countdown and exercise names)')}${tg('vibrate', 'Vibration (Android)')}</div>
+    <div class="section-title" id="endTitle">End of hang sound</div>
+    <fieldset class="card sounds" id="endSounds" aria-labelledby="endTitle">
+      <p>Plays when a hang or a set of pull-ups is over. Three short beeps always count down to the next start.</p>
+      ${Object.entries(END_SOUNDS).map(([k, o]) => `<div class="sound"><label><input type="radio" name="endSound" value="${k}" ${endSoundKey() === k ? 'checked' : ''}><span>${o.name}${o.hint ? `<small>${o.hint}</small>` : ''}</span></label>${o.tones.length ? `<button type="button" class="small" data-try="${k}" aria-label="Try ${o.name}">Try</button>` : ''}</div>`).join('')}
+      <p id="endOff">Turn on Beeps above to use these sounds.</p>
+    </fieldset>
     <div class="section-title">Your data</div>
     <div class="card"><p>Everything is stored on this device only.</p>
       <div class="row wrap" style="margin-top:8px"><button id="exp">Export backup</button><label class="btn">Import backup<input id="imp" type="file" accept="application/json" hidden></label><button class="danger" id="wipe">Erase all</button></div></div>
@@ -844,7 +911,15 @@ route(/^\/settings$/, () => {
       $view.querySelectorAll('.themes [data-palette]').forEach((x) => x.setAttribute('aria-checked', x === b));
     };
   });
-  $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); }; });
+  function drawSounds() {
+    $view.querySelector('#endSounds').disabled = !s.beeps;
+    $view.querySelector('#endOff').hidden = s.beeps;
+    if (!s.beeps) stopTones();
+  }
+  $view.querySelectorAll('[data-set]').forEach((el) => { el.onchange = () => { s[el.dataset.set] = el.checked; save(); drawSounds(); }; });
+  $view.querySelectorAll('[name="endSound"]').forEach((el) => { el.onchange = () => { s.endSound = el.value; save(); }; });
+  $view.querySelectorAll('[data-try]').forEach((b) => { b.onclick = () => tryEndSound(b.dataset.try); });
+  drawSounds();
   $view.querySelectorAll('[data-num]').forEach((el) => { el.onchange = () => { s[el.dataset.num] = Math.max(0, +el.value || 0); save(); }; });
   $view.querySelectorAll('[data-sel]').forEach((el) => { el.onchange = () => { s[el.dataset.sel] = el.value; save(); }; });
   $view.querySelector('#exp').onclick = () => {

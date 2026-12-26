@@ -3,6 +3,7 @@
 A small hangboard training app (installable PWA). No accounts, no server: everything is stored on the phone.
 
 - Full-screen hang / rest timer with beeps, voice cues and vibration; keeps the screen awake.
+- Choice of sound for the end of a hang: countdown beeps, one longer beep, double beep, falling tones, bell, whistle, buzzer or none (Settings → End of hang sound).
 - Workouts made of exercises (hangs or pull-ups) with holds picked on a drawing of the board, grip, fingers per hand, timings and added weight.
 - Drawn hands on the board show which fingers to use for each exercise.
 - Colour themes: Lavender (default), Mint, Peach, Sky and Night (Settings → Colours).
