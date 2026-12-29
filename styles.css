@@ -231,15 +231,15 @@ label.field input, label.field select, label.field textarea {
 .timer .phase { font-size: 1.6rem; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; }
 .timer .big { font-size: min(40vw, 22vh, 260px); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
 .timer .meta { font-size: 1.05rem; opacity: .92; margin-top: 6px; }
-.timer .ex-name { font-size: 1.3rem; font-weight: 600; }
+.timer .ex-name { font-size: 1.56rem; font-weight: 600; }
 .timer .controls { display: flex; gap: 12px; width: 100%; max-width: 420px; }
 .timer .controls button { flex: 1; background: var(--shade); color: inherit; padding: 16px; font-size: 1.05rem; }
 .timer .bar { width: 100%; max-width: 420px; height: 6px; background: var(--shade); border-radius: 3px; overflow: hidden; }
 .timer .bar div { height: 100%; background: currentColor; }
 .timer .mini-board { width: 100%; max-width: 420px; }
 .timer .counts { display: flex; justify-content: center; gap: 44px; margin-bottom: 22px; }
-.timer .counts small { display: block; font-size: .8rem; opacity: .85; margin-bottom: 2px; }
-.timer .counts b { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.timer .counts small { display: block; font-size: .96rem; opacity: .85; margin-bottom: 2px; }
+.timer .counts b { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .timer .board.in-use .wood { fill: var(--shade); }
 .timer .board.in-use:not(.photo) .hold:not(.sel-l):not(.sel-r):not(.sel-b) { stroke: color-mix(in srgb, var(--on-phase) 45%, transparent); }
 
